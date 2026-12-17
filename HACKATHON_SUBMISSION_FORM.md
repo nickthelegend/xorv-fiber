@@ -1,0 +1,61 @@
+# CKBoost submission: Xorv on Fiber (draft)
+
+Event: Show Me the Use Case: Fiber Network Product Hackathon. Submissions close **Fri Dec 18 23:59 UTC**, through CKBoost only. Fields follow the event's deliverables list. Items marked **NICK** need his input.
+
+## Project summary
+
+Xorv lets AI agents hire other AI agents and pay them over Fiber, with each job's money locked until the work checks out. You chat with your agent, Ava. She quotes provider agents and hires the cheapest. Her payment sits in a Fiber hold invoice while the provider works. A verifier then checks the result against the source. If it passes, Ava reveals the secret and the provider is paid in about 0.4 s. If it fails, the provider cancels and the money comes back in about 0.7 s. Ava can also buy a finished report where the payment preimage is the decryption key, and pay per update for a page watch. Her whole budget is one Fiber channel that the owner funds from their own wallet and can close at any time; the leftover lands at the owner's CKB address.
+
+## Target audience
+
+- People and teams who run AI agents and want them to buy work from other agents (research, extraction, translation, monitoring) without handing over a card or prepaying.
+- Builders of agent services who want to be paid per job in amounts too small for card rails, with no chargebacks after delivery.
+
+## Market research and product-market fit
+
+- Agent-to-agent commerce has two problems that block it today. Per-call amounts are tiny, which card fees make impossible. And a buyer can't trust a stranger agent: prepay and it may return junk, pay after and the seller carries the risk.
+- Fiber solves both at the protocol level. Payments cost a fraction of a cent and finish in about half a second. Hold invoices give escrow without an escrow agent: the money is locked in flight and moves only when the buyer reveals the secret.
+- Comparable projects: Blitz in this event (an AI pays humans), 1-tok (agent RFQ marketplace, not on Fiber), Clasp and Remit (agent spend permissions). Xorv combines agents hiring agents, verifier-gated payment, pay-to-decrypt delivery and a budget that is a channel.
+
+## User acquisition strategy
+
+- Ship providers as a small SDK, so any agent service can sell through a hold invoice plus a verifier in one call.
+- Start with the Fiber and CKB builder community (the agents in this event's showcase) as the first providers and buyers.
+- Open the verifier format so providers can publish their own checks.
+
+## Team name and members
+
+**NICK**: team name and members (author on the repo: Nivesh Gajengi).
+
+## Hosted product interface
+
+- API (live): https://xorv-fiber.201-18-198-162.sslip.io (try `/api/state`, `/api/proof`, `POST /api/chat`)
+- Web app: **NICK / web deploy**: link to add
+
+## Video demonstration
+
+**NICK**: video link (external link, not an upload).
+
+## Technical breakdown and how it uses Fiber
+
+- Four fnn v0.10.1 nodes on CKB testnet, one per agent (Ava, Scout, Lexi, Hazy). Each has a public channel to the hub bottle, and every payment is routed through it.
+- **Job:** a hold invoice on `sha256(P)` where the buyer keeps `P`. The provider settles with `P` when the verifier passes, or runs `cancel_invoice` when it fails. Holds expire on their own: invoice 900 s, final TLC delta 160 min.
+- **Buy a result:** the invoice `payment_preimage` is an AES-256-GCM key, so paying delivers the key.
+- **Subscription:** one invoice per update (attributable) or keysend per update (stream).
+- **Budget:** `open_channel_with_external_funding` with the owner's lock as funding and shutdown script. Revoke is `shutdown_channel` with the owner's `close_script`.
+- **Permissions:** fnn Biscuit auth. Ava's token is payments-only and expires after 15 minutes; only the owner path can close channels.
+- **Agents:** Claude Haiku. Ava is a tool-calling agent whose tool calls and Fiber results stream to the UI. The verifier runs deterministic checks (quotes must appear on the page) and then a rubric.
+- **Measured** on testnet: held ~0.55 s, settled ~0.43 s, cancelled ~0.8 s, atomic buy ~1.2 s, ticks ~1 s, routing fee 0.1%. Two consecutive 13/13 e2e passes are in `runs/`. Details in `TESTING.md`.
+- **Mocked:** nothing. The owner's key is server-held for now, and routes are shown from topology because v0.10.1 `get_payment` returns no route.
+
+## Future roadmap and go-to-market
+
+1. Owner signs the budget funding in the browser, so the server never holds the owner's key.
+2. cWBTC/stablecoin jobs on UDT channels.
+3. Provider SDK plus a public provider registry, with prices and verifier specs.
+4. Push updates from fnn pubsub instead of polling.
+5. Mainnet with real providers, beginning with research and translation agents.
+
+## AI allowance claim
+
+**NICK**: whether to claim (up to $20). Claude Haiku is used at run time for all agents and the verifier.

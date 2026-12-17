@@ -102,7 +102,8 @@ for `GET /api/proof`.
 | `settled` | verifier passed, Ava released the preimage, provider called `settle_invoice` | `settle_invoice` → Ava's payment `Success` |
 | `cancelled` | verifier failed, provider called `cancel_invoice`, money back to Ava | `cancel_invoice` → Ava's payment `Failed` |
 | `paid` | atomic buy: plain invoice whose preimage is the AES key | `send_payment` → `Success` |
-| `keysend` | subscription tick | `send_payment` → `Success` |
+| `paid` | subscription tick (mode `invoice`: a fresh Scout invoice per update) | `send_payment` → `Success` |
+| `keysend` | subscription tick (mode `keysend`: spontaneous payment, no invoice) | `send_payment` → `Success` |
 | `failed` | a payment that failed for another reason (no route, liquidity…) | `send_payment` → `Failed` |
 
 ### `Job`
@@ -235,8 +236,11 @@ owner's address on chain. Waits up to 60 s for the close transaction hash.
 ```jsonc
 { "channelId": "0x…", "status": "closing",          // closing | revoked
   "closeTo": "ckt1…", "closeTx": "0x…" | null, "closeTxUrl": "…" | null,
-  "leftoverCkb": 287.5, "tokenRevokedAt": "…", "shutdownMs": 1830, "closeTxMs": 41200 | null }
+  "leftoverCkb": 287.5, "toOwnerCkb": 387.49999472 | null, "tokenRevokedAt": "…", "shutdownMs": 1830, "closeTxMs": 41200 | null }
 ```
+
+`leftoverCkb` is Ava's spendable channel balance at close. `toOwnerCkb` is what the close tx actually pays to the owner's lock: that balance plus Ava's side's 100 CKB reserve, minus the close fee. It is read from the close tx, or `null` if the tx isn't readable yet.
+
 `401` without the token. Follow-up: a `budget` event on `/api/events` when the close tx is seen and when it is committed.
 
 ### `POST /api/budget/open` (owner only)
@@ -257,11 +261,11 @@ The channel becomes `ChannelReady` about 60 s later (a `budget` event says so); 
     "disclosure": null,
     "services": [
       { "id": "extract", "kind": "job", "priceCkb": 8, "unit": "job", "description": "URL → title, summary, 3–8 facts each with an exact quote, links" },
-      { "id": "watch", "kind": "subscription", "priceCkb": 1, "unit": "update", "description": "Re-reads a URL every N seconds; one keysend per update" } ],
+      { "id": "watch", "kind": "subscription", "priceCkb": 1, "unit": "update", "description": "Re-reads a URL every N seconds; pays per update (one invoice per update, or keysend)" } ],
     "catalog": [] },
   { "id": "lexi", "name": "Lexi", "services": [ { "id": "translate", "kind": "job", "priceCkb": 5, … } ],
     "catalog": [ { "itemId": "lexi-channels-es", "title": "Payment channels explained (Spanish)", "priceCkb": 4,
-                   "kind": "result", "bytes": 2210, "ciphertextPreview": "0x8f1c…" } ], … },
+                   "kind": "result", "bytes": 2210, "contentHash": "0x8f1c…" } ], … },
   { "id": "hazy", "name": "Hazy", "disclosure": "Hazy runs on a deliberately weak, corner-cutting prompt so the verifier can be seen failing real output.", … }
 ] }
 ```
@@ -296,7 +300,7 @@ Ava's tools (names as they appear in `tool_call`):
 | `release_payment` | `{ jobId }` | `{ jobId, status: "settled", paymentHash, preimage, settleMs, feeCkb }` (refuses unless verification passed) |
 | `withhold_payment` | `{ jobId, reason }` | `{ jobId, status: "cancelled", paymentHash, cancelMs, refundedCkb, failedError: "InvoiceCancelled" }` |
 | `buy_result` | `{ provider, itemId }` | `{ itemId, paymentHash, ciphertext, iv, tag, key (= preimage), plaintext, paidMs, feeCkb }` |
-| `start_subscription` | `{ provider, url, intervalS, maxUpdates }` | `{ subscriptionId, status: "running", firstUpdate }` |
+| `start_subscription` | `{ provider, url, intervalS?, maxUpdates?, mode?: "invoice" \| "keysend" }` (interval 10–120 s, 1–10 updates, default `invoice`) | `{ subscriptionId, status: "running", mode, firstUpdate }` |
 | `stop_subscription` | `{ subscriptionId }` | `{ subscriptionId, status: "stopped", updates, paidCkb }` |
 | `budget` | `{}` | `Budget` |
 
@@ -324,7 +328,13 @@ A comment line (`: ping`) every 20 s keeps proxies open. Query `?since=<id>` rep
 
 ### `GET /api/subscriptions`
 
-`{ "subscriptions": [ { "subscriptionId", "provider", "url", "status", "intervalS", "maxUpdates", "updates", "paidCkb", "payments": ["0x…"], "createdAt" } ] }`
+`{ "subscriptions": [ { "subscriptionId", "provider", "url", "status", "mode", "intervalS", "maxUpdates", "priceCkb", "updates", "paidCkb", "payments": ["0x…"], "lastUpdate", "error", "createdAt" } ] }`
+
+`mode: "invoice"` (default) makes every update attributable: Scout issues a fresh invoice per update, so the receiving node knows which subscription each payment is for (fnn does not expose keysend `custom_records` to the receiver over RPC). `mode: "keysend"` is the streaming variant: Ava pushes a spontaneous payment per update.
+
+### `GET /api/payments`
+
+`?since=<id>` returns every payment event after that id (ascending); without it, the latest 200. `{ "payments": [PaymentEvent] }`
 
 ### `GET /api/proof`
 

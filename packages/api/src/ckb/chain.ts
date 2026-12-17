@@ -97,6 +97,14 @@ export async function txStatus(hash: string): Promise<"pending" | "proposed" | "
   return (r?.tx_status.status ?? "unknown") as never;
 }
 
+/** Sum (CKB) of a transaction's outputs locked by `script`; null if the tx can't be read yet. */
+export async function outputsToLockCkb(hash: string, script: Script): Promise<number | null> {
+  const r = await ckbRpc<{ transaction: { outputs: { capacity: string; lock: Script }[] } | null } | null>("get_transaction", [hash]).catch(() => null);
+  if (!r?.transaction) return null;
+  const same = (l: Script) => l.code_hash === script.code_hash && l.hash_type === script.hash_type && l.args.toLowerCase() === script.args.toLowerCase();
+  return r.transaction.outputs.filter((o) => same(o.lock)).reduce((s, o) => s + Number(BigInt(o.capacity)), 0) / 1e8;
+}
+
 /** Most recent transactions touching cells with this lock (newest first). */
 export async function recentTxs(script: Script, limit = 10): Promise<{ tx_hash: string; block_number: string; io_type: string }[]> {
   const r = await ckbRpc<{ objects: { tx_hash: string; block_number: string; io_type: string }[] }>("get_transactions", [

@@ -13,7 +13,7 @@ import type { Channel } from "../fiber/types.js";
 import { avaOwner, avaView } from "../nodes.js";
 import { invalidateChannels, rawChannels } from "../channels.js";
 import { ownerAddress, ownerLock, signFundingTx } from "../owner.js";
-import { txStatus } from "../ckb/chain.js";
+import { outputsToLockCkb, txStatus } from "../ckb/chain.js";
 
 interface BudgetRow {
   channel_id: string;
@@ -281,7 +281,13 @@ export async function closeToOwner(channelId: string, waitMs = 60_000) {
     db.prepare("UPDATE budget_channels SET close_tx = ? WHERE channel_id = ?").run(closeTx, channelId);
   }
   invalidateChannels();
-  return { channelId, closeTo: await ownerAddress(), closeTx, closeTxUrl: closeTx ? txUrl(closeTx) : null, leftoverCkb: money(leftover).ckb, shutdownMs, closeTxMs };
+  // what actually lands at the owner's address: Ava's balance + her side's reserve - the close fee (read from the close tx)
+  let toOwnerCkb: number | null = null;
+  for (let i = 0; closeTx && toOwnerCkb === null && i < 8; i++) {
+    toOwnerCkb = await outputsToLockCkb(closeTx, lock);
+    if (toOwnerCkb === null) await sleep(1000);
+  }
+  return { channelId, closeTo: await ownerAddress(), closeTx, closeTxUrl: closeTx ? txUrl(closeTx) : null, leftoverCkb: money(leftover).ckb, toOwnerCkb, shutdownMs, closeTxMs };
 }
 
 type BeforeRevoke = () => Promise<void>;

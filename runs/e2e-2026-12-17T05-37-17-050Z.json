@@ -1,0 +1,481 @@
+{
+ "ok": true,
+ "startedAt": "2026-12-17T05:37:17.050Z",
+ "finishedAt": "2026-12-17T05:39:50.207Z",
+ "url": "https://en.wikipedia.org/wiki/Lightning_Network",
+ "steps": [
+  {
+   "name": "nodes online",
+   "ok": true,
+   "ms": 141,
+   "detail": {
+    "pubkeys": {
+     "ava": "02a7b5f6160c2d96190657b4948ea57031de6991c1af2a4789f4b19ec01fa59559",
+     "scout": "021b5a4e26cb2ca0180367cc81b086f22e9f7f989694cf79df6d14a90f6ae800a2",
+     "lexi": "0295b32edf5f340c91cfdd57dc760e719596fc187b13923b68f03070ee567a47df",
+     "hazy": "02fb43cccc62fb4f7d101cdff8ec143cd7d8044480805dc875cd4723bb4b027f3e"
+    },
+    "budget": {
+     "channelId": "0x8e898884b2eefe837af367ce6dc04cd7800086688ce4ada56f1b6ed6539eac9d",
+     "spendableCkb": 455.956,
+     "fundedBy": "node"
+    },
+    "owner": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqvmenf878c5r4autd54vz3xhcjvvtw6y8q0fu40c"
+   }
+  },
+  {
+   "name": "biscuit: Ava's token is payments-only",
+   "ok": true,
+   "ms": 11,
+   "detail": {
+    "denied": {
+     "list_channels": "ava.list_channels: Unauthorized",
+     "shutdown_channel": "ava.shutdown_channel: Unauthorized",
+     "open_channel": "ava.open_channel: Unauthorized"
+    },
+    "noToken": "anonymous.node_info: Unauthorized",
+    "scope": [
+     {
+      "holder": "ava",
+      "scope": [
+       "write(\"payments\")",
+       "read(\"payments\")"
+      ],
+      "ttlS": 900,
+      "active": true,
+      "expiresAt": "2026-12-17T05:52:17.194Z",
+      "revocationId": "c18ba394ad4e0f35a716734983877cb4439572f97e4fc4d79690b359467bb3b2ec17099d2c85f42e06dc9a834e1d6c15850002f35ccdbba6cf46e87267c84f0d",
+      "revokedAt": null
+     },
+     {
+      "holder": "owner",
+      "scope": [
+       "write(\"channels\")",
+       "read(\"channels\")",
+       "read(\"node\")",
+       "read(\"peers\")",
+       "write(\"peers\")"
+      ],
+      "ttlS": 86400,
+      "active": true,
+      "expiresAt": null,
+      "revocationId": null,
+      "revokedAt": null
+     },
+     {
+      "holder": "switchboard",
+      "scope": [
+       "read(\"channels\")",
+       "read(\"node\")",
+       "read(\"peers\")",
+       "read(\"payments\")",
+       "read(\"graph\")"
+      ],
+      "ttlS": 86400,
+      "active": true,
+      "expiresAt": "2026-12-18T05:37:17.051Z",
+      "revocationId": "638c1e22f58a1af8083a738425d3dc19eef3a728aa5e497122fed82a602274ecf03fdc739e4f5ed46566cc15d2ec1ee7b77ffb1a55eb6c8b812b21f038572d0d",
+      "revokedAt": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "hazy job: hold invoice paid, money held",
+   "ok": true,
+   "ms": 585,
+   "detail": {
+    "jobId": "job_i_8L7nZ5",
+    "paymentHash": "0x2f780cf5331aadaf835e722deeee62918ad5ec09750d31c82b66c2f345e360d5",
+    "heldMs": 552,
+    "invoiceStatus": "Received",
+    "payerStatus": "Inflight",
+    "priceCkb": 3
+   }
+  },
+  {
+   "name": "hazy job: delivered and verified (expect FAIL)",
+   "ok": true,
+   "ms": 6707,
+   "detail": {
+    "workMs": 6702,
+    "verifyMs": 3,
+    "reasons": [
+     "5 of 5 quotes not found in the fetched page"
+    ],
+    "checks": [
+     {
+      "name": "schema",
+      "pass": true,
+      "detail": "title, summary, 5 facts, 3 links"
+     },
+     {
+      "name": "quotes_on_page",
+      "pass": false,
+      "detail": "5 of 5 quotes not found in the fetched page"
+     },
+     {
+      "name": "bounds",
+      "pass": true,
+      "detail": "5 facts (3–8), quotes 12–300 chars, summary 265 chars"
+     },
+     {
+      "name": "links_on_page",
+      "pass": true,
+      "detail": "3 of 3 links appear on the page"
+     }
+    ]
+   }
+  },
+  {
+   "name": "hazy job: withheld -> cancelled, refunded",
+   "ok": true,
+   "ms": 869,
+   "detail": {
+    "jobId": "job_i_8L7nZ5",
+    "status": "cancelled",
+    "paymentHash": "0x2f780cf5331aadaf835e722deeee62918ad5ec09750d31c82b66c2f345e360d5",
+    "cancelMs": 861,
+    "refundedCkb": 3,
+    "failedError": "InvoiceCancelled",
+    "reason": "verification failed",
+    "invoiceStatus": "Cancelled",
+    "payerStatus": "Failed",
+    "payerError": "InvoiceCancelled"
+   }
+  },
+  {
+   "name": "scout job: hold invoice paid, money held",
+   "ok": true,
+   "ms": 567,
+   "detail": {
+    "jobId": "job_Fm9pu9U_",
+    "paymentHash": "0x3966a94c0e2f752a142628c2f459875cd372ac6296035e03f10ae503e902981c",
+    "heldMs": 528,
+    "invoiceStatus": "Received",
+    "payerStatus": "Inflight",
+    "priceCkb": 8
+   }
+  },
+  {
+   "name": "scout job: delivered and verified (expect PASS)",
+   "ok": true,
+   "ms": 10819,
+   "detail": {
+    "workMs": 8809,
+    "verifyMs": 2014,
+    "rubric": {
+     "ran": true,
+     "score": 8,
+     "reasons": [
+      "Facts cover what the network is, how payments move through channels, and its main limits, matching the task.",
+      "Each fact's quote is taken from the page text and supports the stated claim, with no clear overstatement.",
+      "Minor issue: the 'Speed' claim that Lightning settles in milliseconds is not included, and the 'Lightning Labs launched in 2018' detail is omitted, but neither is required."
+     ],
+     "model": "claude-haiku-5-5"
+    },
+    "facts": 8
+   }
+  },
+  {
+   "name": "scout job: key released -> settled",
+   "ok": true,
+   "ms": 440,
+   "detail": {
+    "jobId": "job_Fm9pu9U_",
+    "status": "settled",
+    "paymentHash": "0x3966a94c0e2f752a142628c2f459875cd372ac6296035e03f10ae503e902981c",
+    "preimage": "0x444758b4ad67d5b0ccf98c71b25c06f4dc05e4c136f50bf311c940a290142a9b",
+    "preimageMatches": true,
+    "settleMs": 431,
+    "feeCkb": 0.008,
+    "paidCkb": 8,
+    "invoiceStatus": "Paid"
+   }
+  },
+  {
+   "name": "atomic buy: preimage = AES key, decrypts",
+   "ok": true,
+   "ms": 1259,
+   "detail": {
+    "itemId": "lexi-channels-es",
+    "paymentHash": "0x5831cda25b5b8c9c4b65d8426528276eacfbac67385557ce142c15c4e5730f37",
+    "paidMs": 1245,
+    "decryptMs": 0,
+    "feeCkb": 0.004,
+    "ciphertextPreview": "0xf703ef4ac13ea99ba5c2b5d66178b4960592df3e3b2a233574959efaa08a95ad…",
+    "key": "0x7ab14544e8334704f72e89c18f1a495e7b1ec550e73f8e3a6903be2e7baf3244",
+    "plaintextPreview": "Payment channels and hold invoices, in plain words (Spanish)\n\nUn canal de pago es una cuenta compartida que dos partes abren una sola vez en la blockchain. Desp"
+   }
+  },
+  {
+   "name": "subscription: 3 keysend ticks",
+   "ok": true,
+   "ms": 7120,
+   "detail": {
+    "subscriptionId": "sub_PoaJVVbu",
+    "payments": [
+     {
+      "hash": "0xfd698e10119cce337d542b2a857c5a4ca3921ade531c9be1791f1083c863d656",
+      "kind": "keysend",
+      "latencyMs": 959
+     },
+     {
+      "hash": "0x3d4aada456e9db6f01bf38e627db345f04b8007eba3252946407f65b9a05eb6f",
+      "kind": "keysend",
+      "latencyMs": 1185
+     },
+     {
+      "hash": "0x92ef271376639b002d31a108feba3932aa2f0312ac68cadd61d421d85b1eb0e3",
+      "kind": "keysend",
+      "latencyMs": 971
+     }
+    ],
+    "paidCkb": 3
+   }
+  },
+  {
+   "name": "subscription: 2 invoice ticks (attributable)",
+   "ok": true,
+   "ms": 3960,
+   "detail": {
+    "subscriptionId": "sub_35oH229N",
+    "payments": [
+     {
+      "hash": "0xab9d12e8fc808feea1a2f7da0188ece9a4306733ceffc0a3d17808bfbda15634",
+      "kind": "paid",
+      "latencyMs": 955
+     },
+     {
+      "hash": "0xb98492336f3d52af188b3dbcc92245006b9e6d0b8036f1718e892ba8919fe273",
+      "kind": "paid",
+      "latencyMs": 1180
+     }
+    ],
+    "paidCkb": 2
+   }
+  },
+  {
+   "name": "owner funds a channel (external funding)",
+   "ok": true,
+   "ms": 67388,
+   "detail": {
+    "channelId": "0xf9977ccf2fe9641c54548a874a7aad61f2de42f0163e85326decf264274616d9",
+    "fundingTx": "0x36771d438d783dbe94bde9a8206c058f0115f5b740d95bf3a6f7933aa75161db",
+    "openMs": 4281,
+    "readyAfterMs": 63083
+   }
+  },
+  {
+   "name": "revoke: close to the owner's address",
+   "ok": true,
+   "ms": 53287,
+   "detail": {
+    "channelId": "0xf9977ccf2fe9641c54548a874a7aad61f2de42f0163e85326decf264274616d9",
+    "closeTo": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqvmenf878c5r4autd54vz3xhcjvvtw6y8q0fu40c",
+    "closeTx": "0x4713ae198a941f7e114c35060a06ca75e257245e33365c6d66154e4a1cbc4085",
+    "closeTxUrl": "https://testnet.explorer.nervos.org/transaction/0x4713ae198a941f7e114c35060a06ca75e257245e33365c6d66154e4a1cbc4085",
+    "leftoverCkb": 400,
+    "shutdownMs": 4,
+    "closeTxMs": 53282
+   }
+  }
+ ],
+ "payments": [
+  {
+   "kind": "invoice",
+   "flow": "job",
+   "from": "ava",
+   "to": "hazy",
+   "amountCkb": 3,
+   "feeCkb": 0,
+   "latencyMs": 7,
+   "paymentHash": "0x2f780cf5331aadaf835e722deeee62918ad5ec09750d31c82b66c2f345e360d5",
+   "jobId": "job_i_8L7nZ5",
+   "subscriptionId": null,
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:17.221Z"
+  },
+  {
+   "kind": "held",
+   "flow": "job",
+   "from": "ava",
+   "to": "hazy",
+   "amountCkb": 3,
+   "feeCkb": 0.003,
+   "latencyMs": 552,
+   "paymentHash": "0x2f780cf5331aadaf835e722deeee62918ad5ec09750d31c82b66c2f345e360d5",
+   "jobId": "job_i_8L7nZ5",
+   "subscriptionId": null,
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:17.779Z"
+  },
+  {
+   "kind": "cancelled",
+   "flow": "job",
+   "from": "ava",
+   "to": "hazy",
+   "amountCkb": 3,
+   "feeCkb": 0,
+   "latencyMs": 861,
+   "paymentHash": "0x2f780cf5331aadaf835e722deeee62918ad5ec09750d31c82b66c2f345e360d5",
+   "jobId": "job_i_8L7nZ5",
+   "subscriptionId": null,
+   "itemId": null,
+   "error": "InvoiceCancelled",
+   "at": "2026-12-17T05:37:25.361Z"
+  },
+  {
+   "kind": "invoice",
+   "flow": "job",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 8,
+   "feeCkb": 0,
+   "latencyMs": 3,
+   "paymentHash": "0x3966a94c0e2f752a142628c2f459875cd372ac6296035e03f10ae503e902981c",
+   "jobId": "job_Fm9pu9U_",
+   "subscriptionId": null,
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:25.380Z"
+  },
+  {
+   "kind": "held",
+   "flow": "job",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 8,
+   "feeCkb": 0.008,
+   "latencyMs": 528,
+   "paymentHash": "0x3966a94c0e2f752a142628c2f459875cd372ac6296035e03f10ae503e902981c",
+   "jobId": "job_Fm9pu9U_",
+   "subscriptionId": null,
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:25.919Z"
+  },
+  {
+   "kind": "settled",
+   "flow": "job",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 8,
+   "feeCkb": 0.008,
+   "latencyMs": 431,
+   "paymentHash": "0x3966a94c0e2f752a142628c2f459875cd372ac6296035e03f10ae503e902981c",
+   "jobId": "job_Fm9pu9U_",
+   "subscriptionId": null,
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:37.186Z"
+  },
+  {
+   "kind": "invoice",
+   "flow": "buy",
+   "from": "ava",
+   "to": "lexi",
+   "amountCkb": 4,
+   "feeCkb": 0,
+   "latencyMs": 2,
+   "paymentHash": "0x5831cda25b5b8c9c4b65d8426528276eacfbac67385557ce142c15c4e5730f37",
+   "jobId": null,
+   "subscriptionId": null,
+   "itemId": "lexi-channels-es",
+   "error": null,
+   "at": "2026-12-17T05:37:37.200Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "buy",
+   "from": "ava",
+   "to": "lexi",
+   "amountCkb": 4,
+   "feeCkb": 0.004,
+   "latencyMs": 1245,
+   "paymentHash": "0x5831cda25b5b8c9c4b65d8426528276eacfbac67385557ce142c15c4e5730f37",
+   "jobId": null,
+   "subscriptionId": null,
+   "itemId": "lexi-channels-es",
+   "error": null,
+   "at": "2026-12-17T05:37:38.447Z"
+  },
+  {
+   "kind": "keysend",
+   "flow": "subscription",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0.001,
+   "latencyMs": 959,
+   "paymentHash": "0xfd698e10119cce337d542b2a857c5a4ca3921ade531c9be1791f1083c863d656",
+   "jobId": null,
+   "subscriptionId": "sub_PoaJVVbu",
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:41.147Z"
+  },
+  {
+   "kind": "keysend",
+   "flow": "subscription",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0.001,
+   "latencyMs": 1185,
+   "paymentHash": "0x3d4aada456e9db6f01bf38e627db345f04b8007eba3252946407f65b9a05eb6f",
+   "jobId": null,
+   "subscriptionId": "sub_PoaJVVbu",
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:42.462Z"
+  },
+  {
+   "kind": "keysend",
+   "flow": "subscription",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0.001,
+   "latencyMs": 971,
+   "paymentHash": "0x92ef271376639b002d31a108feba3932aa2f0312ac68cadd61d421d85b1eb0e3",
+   "jobId": null,
+   "subscriptionId": "sub_PoaJVVbu",
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:45.567Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "subscription",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0.001,
+   "latencyMs": 955,
+   "paymentHash": "0xab9d12e8fc808feea1a2f7da0188ece9a4306733ceffc0a3d17808bfbda15634",
+   "jobId": null,
+   "subscriptionId": "sub_35oH229N",
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:48.221Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "subscription",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0.001,
+   "latencyMs": 1180,
+   "paymentHash": "0xb98492336f3d52af188b3dbcc92245006b9e6d0b8036f1718e892ba8919fe273",
+   "jobId": null,
+   "subscriptionId": "sub_35oH229N",
+   "itemId": null,
+   "error": null,
+   "at": "2026-12-17T05:37:49.526Z"
+  }
+ ]
+}
