@@ -14,7 +14,8 @@ Conventions:
 - **Times:** ISO 8601 UTC strings (`at`, `createdAt`). Durations are integer milliseconds (`…Ms`), measured on the server.
 - **Hashes:** `0x`-prefixed hex. Off-chain payments have no explorer page; their proof is the hash (`paymentHash`) and the
   node state. On-chain transactions come with an explorer link (`…Url`, `https://testnet.explorer.nervos.org/transaction/0x…`).
-- **Agent ids:** `ava` (buyer), `scout`, `lexi`, `hazy` (providers), `bottle` (public testnet routing node, not ours).
+- **Agent ids:** `ava` (Maya's buyer agent), `kai` (Ben's buyer agent, own node, see "Pass it on"), `scout`, `lexi`, `hazy`
+  (providers), `bottle` (public testnet routing node, not ours).
 - **Errors:** non-2xx with `{"error": "human readable message", "code": "snake_case_code"}`.
 - **CORS:** `Access-Control-Allow-Origin` echoes the request origin for `http://localhost:*`, `http://127.0.0.1:*`,
   `https://*.vercel.app` and the API's own host, on every route including the SSE streams (`/api/chat`, `/api/events`)
@@ -75,7 +76,7 @@ for `GET /api/proof`.
 {
   "id": 42,                          // server sequence number (monotonic)
   "kind": "held",                    // invoice | held | settled | cancelled | paid | keysend | failed
-  "flow": "job",                     // job | buy | subscription
+  "flow": "job",                     // job | buy | subscription | gift (Ava → Kai credits) | return (Kai → Ava keysend)
   "paymentHash": "0x9203…",
   "from": "ava", "to": "scout",
   "amountCkb": 8, "amountShannons": "800000000",
@@ -90,6 +91,7 @@ for `GET /api/proof`.
   "jobId": "job_k3…",                // or null
   "subscriptionId": null,
   "itemId": null,
+  "requestId": null,                 // credit request id (cr_…) for flow "gift"
   "status": "Inflight",              // payer-side fnn status at that moment: Created | Inflight | Success | Failed
   "error": null,                     // fnn failed_error when kind = failed / cancelled ("InvoiceCancelled")
   "at": "2026-12-17T06:01:02.345Z"
@@ -113,6 +115,7 @@ for `GET /api/proof`.
 {
   "id": "job_k3x9…",
   "sessionId": "s_…",                // chat session that opened it (null for scripts)
+  "buyer": "ava",                    // ava | kai: whose node paid the hold invoice
   "provider": "hazy",
   "service": "extract",              // extract (Scout/Hazy: URL → key facts JSON) | translate (Lexi)
   "input": { "url": "https://…", "instructions": "key facts" },   // translate: { "text": "…", "targetLanguage": "Spanish" }
@@ -472,8 +475,9 @@ channel is closed to its own stored owner lock.
 
 ### `POST /api/chat` (SSE)
 
-Body: `{ "message": "Get me the key facts from https://… , verified.", "sessionId": "s_…" }` (`sessionId` optional; the
-first event returns one; send it back to continue the conversation; sessions live 2 h in memory).
+Body: `{ "message": "Get me the key facts from https://… , verified.", "sessionId": "s_…", "agent": "ava" }` (`sessionId` optional; the
+first event returns one; send it back to continue the conversation; sessions live 2 h in memory). `agent` is `ava`
+(default, Maya's agent) or `kai` (Ben's agent); sessions are per agent, and each stream only carries that agent's payments.
 
 Response: `text/event-stream`. Each event is `event: <type>` + `data: <json>`:
 
@@ -503,6 +507,22 @@ Ava's tools (names as they appear in `tool_call`):
 | `start_subscription` | `{ provider, url, intervalS?, maxUpdates?, mode?: "invoice" \| "keysend" }` (interval 10–120 s, 1–10 updates, default `invoice`) | `{ subscriptionId, status: "running", mode, firstUpdate }` |
 | `stop_subscription` | `{ subscriptionId }` | `{ subscriptionId, status: "stopped", updates, paidCkb }` |
 | `budget` | `{}` | `Budget` |
+| `list_credit_requests` | `{}` | open and recent requests from Ben (`CreditRequest`) |
+| `give_credits` | `{ requestId? , amountCkb?, note? }` (latest open request if both omitted) | `{ requestId, status: "paid", paymentHash, amountCkb, feeCkb, ms, route: "ava → bottle → scout → kai", kaiCreditsCkb }`. Pays Kai's invoice from Maya's budget through the same guard as jobs: gift cap 50 CKB, daily cap, channel balance |
+| `pass_on_subscription` | `{ subscriptionId?, to: "kai", payer?: "ava" \| "kai" }` (newest running watch if omitted; payer defaults to `ava`) | the `Subscription` with `recipient: "kai"`, `payer`, `passedAt` |
+
+Kai's tools (`agent: "kai"`): the job tools above (`list_providers`, `get_quote`, `open_job`, `check_job`,
+`verify_result`, `release_payment`, `withhold_payment`), paid from **Kai's own node**, plus:
+
+| tool | input | result (main fields) |
+| --- | --- | --- |
+| `my_credits` | `{}` | `{ spendableCkb, canReceiveCkb, inFlightCkb, perJobCapCkb (10), watchesPassedToBen, … }`; `spendableCkb` is Kai's real channel balance |
+| `ask_for_credits` | `{ amountCkb (1–50), note? }` | `CreditRequest` with `status: "open"`: a Fiber invoice created **on Kai's node** (expiry 1 h, at most 5 open requests) |
+| `take_over_subscription` | `{ subscriptionId? }` (the watch passed to Ben if omitted) | the `Subscription` with `payer: "kai"`, `takenOverAt`; the next updates are paid from Kai's node |
+| `stop_subscription` | `{ subscriptionId }` | as for Ava (only a watch Ben receives) |
+| `return_credits` | `{ amountCkb? }` (everything left if omitted) | `{ paymentHash, returnedCkb, feeCkb, ms, route: "kai → scout → bottle → ava", kaiCreditsCkb }`: keysend back to Ava's budget channel |
+
+Kai at 0 CKB refuses jobs with `code: "out_of_credits"`; a job over 10 CKB refuses with `over_job_cap`.
 
 ### `GET /api/events` (SSE)
 
@@ -515,12 +535,14 @@ Live feed for the switchboard. Events:
 | `job` | `Job` |
 | `subscription` | `{ "subscriptionId", "provider", "url", "status": "running" \| "stopped", "updates", "paidCkb", "lastUpdate": { "tick", "changed", "title", "pageHash", "at" } }` |
 | `budget` | `Budget` (on open, ready, revoke, expiry, close tx seen, close tx committed, and each `restore.state` change) |
+| `credits` | `CreditsState` (see `GET /api/credits`): on a request, a gift, a return, and shortly after any payment to or from Kai |
 
 A comment line (`: ping`) every 20 s keeps proxies open. Query `?since=<id>` replays stored payment events after that id.
 
 ### `GET /api/jobs`
 
-`{ "jobs": [Job] }`, newest first, at most 50 (`?limit=` up to 200). `timeline` is included.
+`{ "jobs": [Job] }`, newest first, at most 50 (`?limit=` up to 200). `timeline` is included. `?buyer=ava|kai` keeps one
+buyer's jobs.
 
 ### `GET /api/jobs/:id`
 
@@ -528,9 +550,52 @@ A comment line (`: ping`) every 20 s keeps proxies open. Query `?since=<id>` rep
 
 ### `GET /api/subscriptions`
 
-`{ "subscriptions": [ { "subscriptionId", "provider", "url", "status", "mode", "intervalS", "maxUpdates", "priceCkb", "updates", "paidCkb", "payments": ["0x…"], "lastUpdate", "error", "createdAt" } ] }`
+`{ "subscriptions": [ { "subscriptionId", "provider", "url", "status", "mode", "intervalS", "maxUpdates", "priceCkb", "updates", "paidCkb", "payments": ["0x…"], "lastUpdate", "error", "createdAt", "payer", "recipient", "payerOwner", "recipientOwner", "passedAt", "takenOverAt", "ticks" } ] }`
+
+`payer` is the agent whose node pays the next update (`ava` or `kai`); `recipient` is who gets the updates. A watch Maya
+passes on keeps `payer: "ava"` and gets `recipient: "kai"`; after Ben takes it over, `payer` is `kai`. `ticks` records
+who paid each update: `[{ "tick": 2, "payer": "ava", "recipient": "kai", "paymentHash": "0x…", "ms": 1053, "feeCkb": 0.001, "at": "…" }]`.
 
 `mode: "invoice"` (default) makes every update attributable: Scout issues a fresh invoice per update, so the receiving node knows which subscription each payment is for (fnn does not expose keysend `custom_records` to the receiver over RPC). `mode: "keysend"` is the streaming variant: Ava pushes a spontaneous payment per update.
+
+### `GET /api/credits`
+
+"Pass it on" state: Kai's real channel, Ben's requests, Maya's gifts and the watches passed on.
+
+```jsonc
+{
+  "updatedAt": "…",
+  "owners": { "ava": "Maya", "kai": "Ben" },
+  "kai": {
+    "agent": "kai", "owner": "Ben", "pubkey": "03dd…", "address": "ckt1…", "addressUrl": "…",
+    "spendableCkb": 40, "spendableShannons": "4000000000",   // Kai's local balance on his channel minus in-flight
+    "canReceiveCkb": 360, "inFlightCkb": 0, "perJobCapCkb": 10,
+    "channelState": "ChannelReady",
+    "channel": Channel                                        // Scout → Kai, funding tx 0x26f2…3f4f
+  },
+  "kaiError": null,                                           // readable error if Kai's node did not answer
+  "limits": { "giftCapCkb": 50, "kaiPerJobCapCkb": 10 },
+  "requests": [ CreditRequest ],                              // newest first
+  "gifts": [ PaymentEvent ],                                  // flow "gift", kind "paid"
+  "returns": [ PaymentEvent ],                                // flow "return", kind "keysend"
+  "totals": { "gifts": 7, "giftedCkb": 280 },
+  "passedSubscriptions": [ Subscription ]                     // watches with passedAt, with ticks
+}
+```
+
+`CreditRequest`:
+
+```jsonc
+{
+  "requestId": "cr_rWowN1SF", "askedBy": "kai", "kind": "asked",
+  "from": "kai", "fromOwner": "Ben", "toOwner": "Maya",
+  "amountCkb": 40, "note": "Lightning facts in Hindi",
+  "invoice": "fibt400…",            // issued by Kai's node
+  "paymentHash": "0x986c…",
+  "expiresAt": "…", "status": "paid",                         // open | paid | expired | failed
+  "paidAt": "…", "latencyMs": 1160, "feeCkb": 0.08004, "error": null, "createdAt": "…"
+}
+```
 
 ### `GET /api/payments`
 
@@ -552,10 +617,23 @@ Everything a judge needs to check on their own.
                { "label": "budget channel funding (owner)", "txHash": "0x…", "url": "…" },
                { "label": "budget channel close → owner", "txHash": "0x…", "url": "…" } ],
   "payments": [ { "paymentHash": "0x…", "kind": "settled", "flow": "job", "from": "ava", "to": "scout",
-                  "amountCkb": 8, "feeCkb": 0.008, "latencyMs": 417, "jobId": "job_…", "at": "…" } ],
-  "totals": { "payments": 57, "settled": 9, "cancelled": 4, "paid": 6, "keysend": 21, "movedCkb": 123.0, "feesCkb": 0.123 }
+                  "amountCkb": 8, "feeCkb": 0.008, "latencyMs": 417, "jobId": "job_…", "requestId": null,
+                  "route": ["ava", "bottle", "scout"], "at": "…" } ],
+  "passedOn": [ { "subscriptionId": "sub_…", "provider": "scout", "url": "…", "status": "stopped", "priceCkb": 1,
+                  "passedAt": "…", "takenOverAt": "…", "payer": "kai", "recipient": "kai",
+                  "ticks": [ { "tick": 2, "payer": "ava", "recipient": "kai", "paymentHash": "0x…", "ms": 1053, "feeCkb": 0.001, "at": "…" } ] } ],
+  "totals": { "payments": 138, "settled": 23, "cancelled": 11, "paid": 54, "keysend": 16, "gifts": 6, "returns": 4,
+              "movedCkb": 594.7, "feesCkb": 0.94 }
 }
 ```
+
+`route` is the node ids from payer to payee. With Kai in the graph it is no longer always `payer → bottle → payee`:
+Ava → Kai is `ava → bottle → scout → kai`, Kai → Scout is direct, and Kai → Lexi/Hazy/Ava goes `kai → scout → bottle → …`.
+
+## Ops (on the server)
+
+`deploy/vps-run.sh ops kai-reset`: Kai returns his credits to Ava (keysend), then sends the routing-fee dust left over
+to Scout over their direct channel (no fee), and fails loudly unless Kai ends at exactly 0 CKB. Run it before a demo.
 
 ## Owner token
 

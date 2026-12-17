@@ -1,6 +1,6 @@
 # Testing
 
-Everything here ran against CKB testnet: our four fnn v0.10.1 nodes, the public hub bottle and real Claude Haiku calls. Nothing is mocked. The raw results are in `runs/`.
+Everything here ran against CKB testnet: our fnn v0.10.1 nodes (four, then five with Kai), the public hub bottle and real Claude Haiku calls. Nothing is mocked. The raw results are in `runs/`.
 
 ## The e2e story run
 
@@ -52,6 +52,68 @@ Measured in the two passing runs (latency = from `send_payment` to the state sho
 | routing fee | 0.1% (0.003 / 0.008 / 0.004 / 0.001 CKB) | same |
 
 Why Hazy fails: in run 1, "5 of 5 quotes not found in the fetched page"; in run 2, "2 of 4 quotes not found". Scout's rubric scores were 8 and 7.
+
+## "Pass it on": Kai, Ben's agent (`scripts/e2e-pass.ts`)
+
+Kai is a second buyer agent on his **own** fifth node (`node-e`, `127.0.0.1:8287`). Scout opened Kai's only channel (500 CKB, public). Kai auto-accepted with 100 CKB, which is all reserve, so his credits start at 0 and are real outbound liquidity. The setup steps and tx hashes are in `marketing/xorv-fiber-film/SETUP.md`.
+
+```sh
+/opt/hk/xorv-fiber/app/deploy/vps-run.sh e2e-pass
+```
+
+| # | Step | Passes when |
+| --- | --- | --- |
+| 1 | nodes online | all five nodes answer, Ava's budget is active, and Kai's channel is `ChannelReady` |
+| 2 | reset | Kai returns anything left from an earlier run (keysend `kai → scout → bottle → ava`) |
+| 3 | Kai refuses at 0 | `openJob({buyer: "kai"})` throws `out_of_credits` |
+| 4 | Kai asks | `ask_for_credits` creates a 40 CKB invoice **on Kai's node** (`get_invoice` → `Open`) |
+| 5 | Ava gives | Ava pays it from Maya's budget through `spendGuard` (gift cap 50, daily cap). Kai's invoice ends `Paid`, Ava's payment `Success`, Kai's balance reaches 40, and Maya's spend today rises by exactly 40 |
+| 6 | Kai hires Hazy | the hold invoice is `Received` and **Kai's** payment is `Inflight`. The verifier fails the result, so the invoice is `Cancelled`, Kai's payment is `Failed`, and the money is back |
+| 7 | Kai hires Scout | over their direct channel (`kai → scout`): held, verified, invoice `Paid` |
+| 8 | Kai hires Lexi | through bottle (`kai → scout → bottle → lexi`): held, verified, invoice `Paid` |
+| 9 | pass on | Maya's running watch is passed to Ben with payer Ava. Every update after the pass has recipient Kai and payer Ava, and each payment starts at Ava's node |
+| 10 | take over | after `take_over_subscription`, the next updates are paid from **Kai's node** (`kai → scout`) |
+| 11 | return | Kai keysends what is left back to Ava; under 0.5 CKB of routing-fee margin stays with Kai |
+
+| Run | Result | Notes |
+| --- | --- | --- |
+| `e2e-pass-2026-12-17T15-11-45-039Z` | FAIL 8/11 | Every Kai payment worked. The return used a fee estimate with no room left, so the path finder said "no path found" (nothing was sent). Fixed: the return reads Kai's balance fresh and retries with a slightly smaller amount. |
+| `e2e-pass-2026-12-17T15-14-07-651Z` | FAIL 10/11 | The final return read a balance from before the last tick had settled on Kai's node. Fixed: the return re-reads after the node settles. |
+| `e2e-pass-2026-12-17T15-15-55-111Z` | **PASS 11/11** | |
+| `e2e-pass-2026-12-17T15-16-56-701Z` | **PASS 11/11** | second pass in a row |
+| `e2e-pass-2026-12-17T15-37-51-581Z` | **PASS 11/11** | on the final code, with the original `e2e-2026-12-17T15-38-42-870Z` passing 11/11 right after it |
+
+Measured in the passing runs (one row per run):
+
+| Payment | Route | Latency |
+| --- | --- | --- |
+| gift 40 CKB, Ava → Kai | ava → bottle → scout → kai | 1,205 / 1,133 / 1,160 ms, fee 0.08 CKB |
+| Hazy 3 CKB held → cancelled | kai → scout → bottle → hazy | held 739 / 650 / 694 ms, cancelled 912 / 879 / 854 ms |
+| Scout 8 CKB held → settled | kai → scout | held 83 / 78 / 65 ms, settled 29 / 37 / 35 ms, no routing fee |
+| Lexi 5 CKB held → settled | kai → scout → bottle → lexi | held 665 / 688 / 628 ms, settled 947 / 786 / 848 ms |
+| passed-on tick paid by Ava | ava → bottle → scout | 974–1,229 ms |
+| tick after take-over, paid by Kai | kai → scout | 31–105 ms |
+| return to Maya | kai → scout → bottle → ava | 1,332–1,510 ms |
+
+Why Hazy failed: "1 of 4 quotes not found in the fetched page" (runs 1 and 2); "2 of 5 quotes not found", plus quotes out of bounds (run 3).
+
+### Through the web UI (live site, two screens)
+
+On Dec 17 (15:27–15:34 UTC), a headless browser drove the deployed web app at 1440×900 as Maya (`/app`) and Ben (`/app?as=ben`). Every message went through `POST /api/chat`, with real Claude Haiku and real payments:
+
+1. Ben asked for a Hindi translation, and Kai refused with 0 CKB. Ben said "Ask Maya for 40 CKB", and the request appeared on Maya's screen with a **Send 40 CKB** button.
+2. Maya pressed Send ("Send it"). Ava paid in 1,091 ms (`0x45494e6337f07356cb526e073a1dda42912accab958053c291da4289a6c2ef07`), and Ben's credits showed 40.
+3. Kai ran the jobs in turn:
+   - Hazy 3 CKB was held and then cancelled: `0x998339c58f5d1891d40dc62cd26159ef45fd704691e0a6a3aa4a4bc950f43143`, 917 ms.
+   - Scout 8 CKB settled over the direct channel: `0xe763019d95c7a390fde2d1b61960ec1041df97221fdf9583ee60c818265e1653`, 31 ms.
+   - Lexi 5 CKB settled: `0x50a1775a2c7112026efc91885696042b6008aeedff786e34ee78202bbe9aac95`, 834 ms.
+4. Maya passed a watch on https://github.com/nervosnetwork/fiber/releases to Ben (`sub_WzV5zmk9`).
+   - Updates 2–4 were paid by Ava. Update 4: `0x74e129dcb301ce18512e1d31d13513ee25cb30d6b1a3003a7c066eb3beda6843`.
+   - Ben then took it over. Updates 5–6 were paid by Kai: `0x49f010d72e63969d585e9bc86102ba8db58d52a7ae72c2107fbf97baad86d5f0` (80 ms) and `0x7d5de7f2340b9a5e458ce370557a5b5cf327f5544bcafe9b5e044a5a9647cf9a` (42 ms).
+
+On an earlier chat try, Kai asked Hazy for "exact quotes", and Hazy obeyed and passed. Hazy now ignores the buyer's instructions (disclosed in `/api/providers`), so its corner-cutting no longer depends on how the buyer words the task.
+
+Responsive check on the deployed site: `/app`, `/app?as=ben` and `/proof` were checked at 375 px (Chat and Live tabs) and at 1440 px. All showed no horizontal overflow and no button or tab under 44 px.
 
 ## Through the public API
 
@@ -178,6 +240,11 @@ curl -s $B/api/state | jq '.budget, .auth.tokens[0]'
 curl -s $B/api/proof | jq '.totals, .onchain'
 curl -sN $B/api/events
 curl -sN -X POST $B/api/chat -H 'content-type: application/json' -d '{"message":"What can you buy for me, and what is my budget?"}'
+```
+
+```sh
+curl -s $B/api/credits | jq '.kai.spendableCkb, .requests[0], .passedSubscriptions[0].ticks'
+curl -sN -X POST $B/api/chat -H 'content-type: application/json' -d '{"agent":"kai","message":"How many credits do you have?"}'
 ```
 
 Type check and build: `pnpm --filter xorv-api typecheck && pnpm --filter xorv-api build`.

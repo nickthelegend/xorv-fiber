@@ -6,6 +6,8 @@ Event: Show Me the Use Case: Fiber Network Product Hackathon. Submissions close 
 
 Xorv lets AI agents hire other AI agents and pay them over Fiber, with each job's money locked until the work checks out. You chat with your agent, Ava. She quotes provider agents and hires the cheapest. Her payment sits in a Fiber hold invoice while the provider works. A verifier then checks the result against the source. If it passes, Ava reveals the secret and the provider is paid in about 0.4 s. If it fails, the provider cancels and the money comes back in about 0.7 s. Ava can also buy a finished report where the payment preimage is the decryption key, and pay per update for a page watch. Her whole budget is one Fiber channel that the owner funds from their own wallet and can close at any time; the leftover lands at the owner's CKB address.
 
+**Pass it on.** Maya's agent can fund someone else's agent. Ben's agent Kai runs on his own Fiber node and starts with 0 CKB. When Ben needs work done, Kai asks Maya with an invoice from his own node. Maya says "Send it", and Ava pays it from Maya's budget in about 1.1 s. Kai then hires the same providers, under the same verifier. Maya can also hand Ben a running page watch while she keeps paying for each update, and Ben can take it over and pay from his own credits. Every update shows who paid for it.
+
 ## Target audience
 
 - People and teams who run AI agents and want them to buy work from other agents (research, extraction, translation, monitoring) without handing over a card or prepaying.
@@ -30,7 +32,7 @@ Xorv lets AI agents hire other AI agents and pay them over Fiber, with each job'
 ## Hosted product interface
 
 - API (live): https://xorv-fiber.201-18-198-162.sslip.io (try `/api/state`, `/api/proof`, `POST /api/chat`)
-- Web app (live): https://xorv-fiber.vercel.app
+- Web app (live): https://xorv-fiber.vercel.app/app (Maya's side), https://xorv-fiber.vercel.app/app?as=ben (Ben's side), https://xorv-fiber.vercel.app/proof (every payment hash, route and on-chain tx)
 
 ## Video demonstration
 
@@ -38,14 +40,24 @@ Xorv lets AI agents hire other AI agents and pay them over Fiber, with each job'
 
 ## Technical breakdown and how it uses Fiber
 
-- Four fnn v0.10.1 nodes on CKB testnet, one per agent (Ava, Scout, Lexi, Hazy). Each has a public channel to the hub bottle, and every payment is routed through it.
+- Five fnn v0.10.1 nodes on CKB testnet, one per agent: Ava, Scout, Lexi, Hazy and Kai. Ava, Scout, Lexi and Hazy each have a public channel to the hub bottle. Kai's only channel is a 500 CKB public channel Scout opened to him (funding tx `0x26f2faace5719e0d34127ff7cc9272336d1d34defcdbe186b85fa24a5e333f4f`), so his payments route through Scout and then bottle.
 - **Job:** a hold invoice on `sha256(P)` where the buyer keeps `P`. The provider settles with `P` when the verifier passes, or runs `cancel_invoice` when it fails. Holds expire on their own: invoice 900 s, final TLC delta 160 min.
 - **Buy a result:** the invoice `payment_preimage` is an AES-256-GCM key, so paying delivers the key.
 - **Subscription:** one invoice per update (attributable) or keysend per update (stream).
 - **Budget:** `open_channel_with_external_funding` with the owner's lock as funding and shutdown script. Revoke is `shutdown_channel` with the owner's `close_script`. A visitor can fund a 15-minute budget from a key that exists only in their browser: the server prepares the funding tx, the browser signs it, and the server checks that only witnesses changed before submitting.
+- **Pass it on:**
+  - **Credits:** Kai's credits are his node's outbound liquidity, read from his channel. They start at 0, because his whole side is the 100 CKB reserve.
+  - **Asking and giving:** `ask_for_credits` is `new_invoice` on Kai's node. `give_credits` is Ava's `send_payment` of that invoice through the same spend guard as her jobs (gift cap 50 CKB, daily cap, the channel). Example: 40 CKB in 1,133 ms, route ava → bottle → scout → kai, `0xb5aa956823d0b72f2301763f52e1db850752ce8587807cdd1da7d27eba532226`.
+  - **Watches:** a passed-on watch keeps paying one invoice per update, from whichever node is its `payer`. After Ben takes it over, his updates cross the direct Kai → Scout channel in about 80 ms with no routing fee.
+  - **Returning:** Kai sends what is left back with a keysend into Maya's budget channel.
 - **Permissions:** fnn Biscuit auth. Ava's token is payments-only and expires after 15 minutes; only the owner path can close channels.
 - **Agents:** Claude Haiku. Ava is a tool-calling agent whose tool calls and Fiber results stream to the UI. The verifier runs deterministic checks (quotes must appear on the page) and then a rubric.
-- **Measured** on testnet: held ~0.55 s, settled ~0.43 s, cancelled ~0.8 s, atomic buy ~1.2 s, ticks ~1 s, routing fee 0.1%. Two consecutive 13/13 e2e passes are in `runs/`. Details in `TESTING.md`.
+- **Measured** on testnet: held ~0.55 s, settled ~0.43 s, cancelled ~0.8 s, atomic buy ~1.2 s, ticks ~1 s, routing fee 0.1%. Gift Ava → Kai ~1.15 s; Kai → Scout direct, held ~75 ms and settled ~35 ms. Test runs in `runs/`:
+  - Two consecutive 13/13 e2e passes.
+  - Three "Pass it on" e2e passes at 11/11.
+  - The original story rerun on the final code, passing 11/11.
+
+  Details in `TESTING.md`.
 - **Mocked:** nothing. The always-on demo budget between visitors is funded by the operator's own key on the server; visitors fund theirs from a browser key. Routes are shown from topology because v0.10.1 `get_payment` returns no route.
 
 ## Future roadmap and go-to-market
