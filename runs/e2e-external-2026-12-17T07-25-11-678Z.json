@@ -1,0 +1,191 @@
+{
+ "ok": false,
+ "startedAt": "2026-12-17T07:25:11.678Z",
+ "finishedAt": "2026-12-17T07:44:02.213Z",
+ "ownerAddress": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv63nxu8ccy0ztuv0kkrkt646xujgyzzlqphv9ny",
+ "steps": [
+  {
+   "name": "faucet funds the fresh address",
+   "ok": true,
+   "ms": 32033,
+   "detail": {
+    "claimId": "710367",
+    "arrivedAfterS": 31,
+    "balanceCkb": 10000,
+    "secondClaim": "rate_limited"
+   }
+  },
+  {
+   "name": "prepare: Ava's node builds the funding tx for the owner's lock",
+   "ok": true,
+   "ms": 4668,
+   "detail": {
+    "channelId": "0xf9a3195712f5b90709ba53ddd1474f61b3f9a2dec74fe4879f86d370ad8b9735",
+    "txHash": "0x7861f622531ede75ff9b5ae5d107c161571d6a485b5c8023859dab7fcdd70de5",
+    "signMessage": "0xa2e68078876bf6bb75bf8e441c3f69b1eb44d068ea185eaa8a4b61e520c838ad",
+    "witnessIndex": 0,
+    "ownerInputs": [
+     0
+    ],
+    "prepareMs": 3913,
+    "previousBudget": {
+     "channelId": "0x0a5b2294a6c35602001c430a70be3ba00a22d666ee12a94a945d08f2d090ae20",
+     "ownerKind": "server"
+    },
+    "refused": {
+     "badLock": "bad_owner_lock",
+     "below500": "below_hub_minimum"
+    }
+   }
+  },
+  {
+   "name": "submit refuses a tampered tx and an unsigned tx",
+   "ok": true,
+   "ms": 8,
+   "detail": {
+    "tampered": "tx_changed",
+    "unsigned": "unsigned"
+   }
+  },
+  {
+   "name": "owner signs in-process (CCC) and submits",
+   "ok": true,
+   "ms": 584,
+   "detail": {
+    "channelId": "0xf9a3195712f5b90709ba53ddd1474f61b3f9a2dec74fe4879f86d370ad8b9735",
+    "fundingTx": "0x7861f622531ede75ff9b5ae5d107c161571d6a485b5c8023859dab7fcdd70de5",
+    "submitMs": 7,
+    "openedAt": "2026-12-17T07:25:49.038Z",
+    "expiresAt": "2026-12-17T07:40:49.038Z"
+   }
+  },
+  {
+   "name": "handover: the new channel becomes Ava's budget",
+   "ok": true,
+   "ms": 42366,
+   "detail": {
+    "ownerBalanceAfterFunding": 9499.99999536,
+    "readyAfterMs": 42190,
+    "spendableCkb": 400,
+    "previousChannel": "0x0a5b2294a6c35602001c430a70be3ba00a22d666ee12a94a945d08f2d090ae20",
+    "previousState": "ShuttingDown"
+   }
+  },
+  {
+   "name": "Ava pays a Scout job through the browser-funded channel",
+   "ok": false,
+   "ms": 9478,
+   "detail": {},
+   "error": "Cannot access 'jobPaymentHash' before initialization"
+  },
+  {
+   "name": "revoke signed by the owner key (no owner token)",
+   "ok": true,
+   "ms": 29759,
+   "detail": {
+    "closeTx": "0x9dc60abe85493078d0eea9697a839335c33b123ed84aeafb1c1e575738d307b8",
+    "closeTxFromApi": "0x9dc60abe85493078d0eea9697a839335c33b123ed84aeafb1c1e575738d307b8",
+    "closeTo": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv63nxu8ccy0ztuv0kkrkt646xujgyzzlqphv9ny",
+    "leftoverCkb": 391.992,
+    "toOwnerCkb": 491.99199472,
+    "closeTxMs": 29551,
+    "refused": {
+     "noAuth": "unauthorized",
+     "strangerKey": "bad_proof"
+    }
+   }
+  },
+  {
+   "name": "leftover landed at the owner key's address on chain",
+   "ok": true,
+   "ms": 5507,
+   "detail": {
+    "closeTx": "0x9dc60abe85493078d0eea9697a839335c33b123ed84aeafb1c1e575738d307b8",
+    "status": "committed",
+    "toOwnerCkb": 491.99199472,
+    "reportedByApi": 491.99199472,
+    "ownerBalanceBefore": 9499.99999536,
+    "ownerBalanceAfter": 9991.99199008,
+    "committedAfterS": 6
+   }
+  },
+  {
+   "name": "the server restores an operator budget by itself",
+   "ok": false,
+   "ms": 13547,
+   "detail": {},
+   "error": "budget events did not show restoring → ready: [\"idle\",\"idle\",\"restoring\",\"restoring\",\"restoring\",\"restoring\",\"restoring\",\"restoring\",\"restoring\",\"restoring\",\"restoring\",\"restoring\"]"
+  },
+  {
+   "name": "GET /api/budget/<channel> tells the browser budget's whole story",
+   "ok": false,
+   "ms": 9,
+   "detail": {},
+   "error": "jobsPaid {\"count\":1,\"totalCkb\":8,\"lastPaymentHash\":\"0x411bd873cebb5bdff82bf3128b719e28cecbc6f3b8483f8a386157c517f636a3\",\"lastKind\":\"settled\",\"lastAt\":\"2026-12-17T07:26:40.383Z\"} (job paid )"
+  },
+  {
+   "name": "expiry: a second budget from the same key, never revoked",
+   "ok": true,
+   "ms": 62340,
+   "detail": {
+    "channelId": "0x3c2f4c181513c29724541f5b39c9aeffc60ae48ec8d673c24c48a583497f6e39",
+    "fundingTx": "0x7ad7adab0ba07dfa056913c52d1713d3454adad3724c85b4c91a9dfec3f88a61",
+    "expiresAt": "2026-12-17T07:42:34.819Z",
+    "readyAt": "2026-12-17T07:28:30.652Z"
+   }
+  },
+  {
+   "name": "expiry: the server closes it back to the key at expiresAt, then restores the operator budget",
+   "ok": true,
+   "ms": 929489,
+   "detail": {
+    "channelId": "0x3c2f4c181513c29724541f5b39c9aeffc60ae48ec8d673c24c48a583497f6e39",
+    "expiresAt": "2026-12-17T07:42:34.819Z",
+    "revokedAt": "2026-12-17T07:42:37.064Z",
+    "revokedLateS": 2,
+    "closeTx": "0xc6c5adbfbf7985715a331533bf3a89739b7b08424797d002f023089ba6b319a2",
+    "toOwnerCkb": 499.99999472,
+    "keyBalanceBefore": 9491.99198544,
+    "keyBalanceAfter": 9991.99198016,
+    "restored": {
+     "channelId": "0xd44cdb7f6daea48f1045c99b769af7ffee6e3dca1264531c5652af429ed61936",
+     "fundingTx": "0xf425fa9fb32e08b47c864230e8961ed30676f8b757f8cf6640923d4e79fcbc89",
+     "openedAt": "2026-12-17T07:42:46.668Z",
+     "readyAt": null,
+     "restoredAfterS": 77,
+     "restoreReason": "expired",
+     "events": [
+      "07:27:30 0xa9c8f2e3 active server restore=restoring",
+      "07:27:30 0xa9c8f2e3 active server restore=ready",
+      "07:27:34 0xa9c8f2e3 active server restore=ready",
+      "07:28:30 0x3c2f4c18 active browser restore=ready",
+      "07:28:30 0x3c2f4c18 active browser restore=ready",
+      "07:28:30 0x3c2f4c18 active browser restore=ready",
+      "07:28:30 0x3c2f4c18 active browser restore=idle",
+      "07:29:30 0x3c2f4c18 active browser restore=idle",
+      "07:29:35 0x3c2f4c18 active browser restore=idle",
+      "07:42:37 0x3c2f4c18 closing browser restore=idle",
+      "07:42:42 0x3c2f4c18 closing browser restore=idle",
+      "07:42:42 0x3c2f4c18 closing browser restore=restoring",
+      "07:42:46 0xd44cdb7f opening server restore=restoring",
+      "07:42:46 0xd44cdb7f opening server restore=restoring",
+      "07:42:47 0xd44cdb7f opening server restore=restoring",
+      "07:43:37 0xd44cdb7f opening server restore=restoring",
+      "07:43:42 0xd44cdb7f opening server restore=restoring",
+      "07:43:52 0xd44cdb7f opening server restore=restoring"
+     ]
+    }
+   }
+  },
+  {
+   "name": "sweep the test key's CKB to the operator (nothing stranded)",
+   "ok": true,
+   "ms": 655,
+   "detail": {
+    "sweepTx": "0x27ca015ccfed00d7670323b2ef65e217c84e369b5432c073530cd6b725650037",
+    "amountCkb": 9991.99189156,
+    "to": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqvmenf878c5r4autd54vz3xhcjvvtw6y8q0fu40c"
+   }
+  }
+ ]
+}

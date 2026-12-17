@@ -123,7 +123,7 @@ async function waitRestored(notChannel: string, events: ReturnType<typeof watchB
   }
   assert(b?.channelId !== notChannel && b?.status === "active" && b?.ownerKind === "server", `budget after the browser budget ended: ${b?.channelId} ${b?.status} ${b?.ownerKind} restore=${JSON.stringify(b?.restore)}`);
   assert(b.openedReason === "auto_restore", `the new operator budget was opened by ${b.openedReason}, not auto_restore`);
-  await sleep(1500);
+  for (let i = 0; i < 30 && !events.seen.some((e) => e.restore === "ready"); i++) await sleep(1000); // the watcher publishes ready on its next pass
   const states = events.seen.map((e) => e.restore);
   assert(states.includes("restoring") && states.includes("ready"), `budget events did not show restoring → ready: ${JSON.stringify(states)}`);
   return {
@@ -250,6 +250,7 @@ async function main() {
     return { ownerBalanceAfterFunding: ownerAfterFunding, readyAfterMs: readyMs, spendableCkb: fundedBalance, previousChannel: prevBudget.channelId, previousState: prevState };
   });
 
+  let jobPaymentHash = "";
   await step("Ava pays a Scout job through the browser-funded channel", async () => {
     auth.enableAva();
     const j = await openJob({ provider: "scout", service: "extract", input: { url: URL_ARG, instructions: "Key facts: what it is, how payments move, and its main limits." } });
@@ -276,7 +277,6 @@ async function main() {
 
   let closeTx = "";
   let toOwner = 0;
-  let jobPaymentHash = "";
   const events = watchBudgetEvents();
   await step("revoke signed by the owner key (no owner token)", async () => {
     const none = await api("POST", "/api/budget/revoke", { channelId });

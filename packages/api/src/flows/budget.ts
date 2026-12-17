@@ -175,6 +175,7 @@ export async function getBudget() {
   }
   const c = await budgetChannel(row);
   const f = budgetFacts(row, c ?? null);
+  base.restore = restoreView({ channelId: row.channel_id, status: f.status });
   return {
     status: f.status,
     channelId: row.channel_id,
@@ -385,21 +386,23 @@ let restoreBusy = false;
 let restoreFailures = 0;
 let restoreNextAt = 0;
 
-function restoreView() {
+function restoreView(live?: { channelId: string; status: string }) {
   const enabled = CONFIG.autoRestore && kvGet("autoRestore") !== "off";
+  // the watcher marks the restore ready on its next pass (≤ 5 s); a reader who already sees the channel active gets ready now
+  const r = restore.state === "restoring" && live && live.channelId === restore.channelId && live.status === "active" ? { ...restore, state: "ready" as const } : restore;
   return {
-    ...restore,
+    ...r,
     enabled,
     message:
-      restore.state === "restoring"
+      r.state === "restoring"
         ? "Restoring Ava's budget…"
-        : restore.state === "ready"
+        : r.state === "ready"
           ? "Ava's budget is ready again."
-          : restore.state === "waiting_funds"
+          : r.state === "waiting_funds"
             ? "Restoring Ava's budget: waiting for the operator wallet to be topped up from the faucet."
-            : restore.state === "failed"
-              ? `Restoring Ava's budget failed: ${restore.error ?? "unknown error"}. Next try ${restore.nextAttemptAt ?? "soon"}.`
-              : restore.state === "off"
+            : r.state === "failed"
+              ? `Restoring Ava's budget failed: ${r.error ?? "unknown error"}. Next try ${r.nextAttemptAt ?? "soon"}.`
+              : r.state === "off"
                 ? "Auto-restore is off (the operator revoked with restore: false)."
                 : null,
   };
