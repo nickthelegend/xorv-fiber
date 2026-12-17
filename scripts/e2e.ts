@@ -19,7 +19,7 @@ import { checkJob, getJob, openJob, releasePayment, verifyJob, withholdPayment }
 import { buyResult, catalog } from "../packages/api/src/flows/buy.js";
 import { getSubscription, startSubscription, subscriptionDone } from "../packages/api/src/flows/subscriptions.js";
 import { onPayment, type PaymentEvent } from "../packages/api/src/flows/payments.js";
-import { FiberRpcError } from "../packages/api/src/fiber/client.js";
+import { FiberRpcError, outpointTxHash } from "../packages/api/src/fiber/client.js";
 import { ownerAddress } from "../packages/api/src/owner.js";
 
 const args = process.argv.slice(2);
@@ -106,7 +106,7 @@ async function main() {
   await step("hazy job: hold invoice paid, money held", async () => {
     const j = await openJob({ provider: "hazy", service: "extract", input: { url: URL_ARG, instructions: INSTRUCTIONS } });
     hazyJob = j.id;
-    assert(j.status === "held", `status ${j.status}`);
+    assert(["held", "working"].includes(j.status), `status ${j.status}`); // the provider starts work right after the hold
     const inv = await providerClient.hazy.getInvoice(j.paymentHash!);
     const pay = await avaPay.getPayment(j.paymentHash!);
     assert(inv.status === "Received", `hazy invoice is ${inv.status}`);
@@ -134,8 +134,12 @@ async function main() {
   await step("scout job: hold invoice paid, money held", async () => {
     const j = await openJob({ provider: "scout", service: "extract", input: { url: URL_ARG, instructions: INSTRUCTIONS } });
     scoutJob = j.id;
-    assert(j.status === "held", `status ${j.status}`);
-    return { jobId: j.id, paymentHash: j.paymentHash, heldMs: j.timings.heldMs, priceCkb: j.priceCkb };
+    assert(["held", "working"].includes(j.status), `status ${j.status}`);
+    const inv = await providerClient.scout.getInvoice(j.paymentHash!);
+    const pay = await avaPay.getPayment(j.paymentHash!);
+    assert(inv.status === "Received", `scout invoice is ${inv.status}`);
+    assert(pay.status === "Inflight", `Ava's payment is ${pay.status}`);
+    return { jobId: j.id, paymentHash: j.paymentHash, heldMs: j.timings.heldMs, invoiceStatus: inv.status, payerStatus: pay.status, priceCkb: j.priceCkb };
   });
   await step("scout job: delivered and verified (expect PASS)", async () => {
     const j = await checkJob(scoutJob, 120_000);
@@ -198,12 +202,13 @@ async function main() {
       channelId = r.channelId;
       const t0 = Date.now();
       for (;;) {
-        const c = (await avaView.listChannels({ include_closed: true })).channels.find((x) => x.channel_id === channelId);
+        const c = (await avaView.listChannels({ include_closed: true })).channels.find((x) => x.channel_id === channelId || outpointTxHash(x.channel_outpoint) === r.fundingTx);
+        if (c) channelId = c.channel_id;
         if (c?.state.state_name === "ChannelReady") break;
         if (Date.now() - t0 > 5 * 60_000) throw new Error(`channel still ${c?.state.state_name ?? "missing"} after 5 min`);
         await new Promise((res) => setTimeout(res, 3000));
       }
-      return { ...r, readyAfterMs: Date.now() - t0 };
+      return { ...r, channelId, readyAfterMs: Date.now() - t0 };
     });
     if (channelId) {
       await step("revoke: close to the owner's address", async () => {
