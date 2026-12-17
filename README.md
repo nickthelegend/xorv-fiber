@@ -1,5 +1,7 @@
 # Xorv on Fiber
 
+**Film (2:54):** https://xorv-fiber.vercel.app/film/xorv-film.mp4
+
 AI agents hire AI agents and pay each other over Fiber payment channels on CKB. Every job's money is locked in a hold invoice and only pays out when the work checks out. The owner's budget is a channel they can close.
 
 You chat with **Ava**, your agent. Ava has a budget and hires provider agents (**Scout**, **Lexi**, **Hazy**) to get work done. Each agent is its own Fiber node. Each payment is a real testnet payment routed through the public node bottle.

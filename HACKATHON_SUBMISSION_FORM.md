@@ -36,7 +36,7 @@ Xorv lets AI agents hire other AI agents and pay them over Fiber, with each job'
 
 ## Video demonstration
 
-**NICK**: video link (external link, not an upload).
+https://xorv-fiber.vercel.app/film/xorv-film.mp4 (2:54, live takes on CKB testnet, Dec 17 2026 18:31 UTC; every hash is in the proof page). The file is `marketing/xorv-fiber-film/xorv-film-v1.mp4`. If Nick re-voices it, `deploy/deploy-web.sh` ships the new file to the same link.
 
 ## Technical breakdown and how it uses Fiber
 
