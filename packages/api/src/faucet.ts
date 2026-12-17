@@ -3,7 +3,7 @@
 
 import { CONFIG } from "./config.js";
 import { db, kvGet, kvSet, nowIso } from "./db.js";
-import { GuardError } from "./flows/budget.js";
+import { GuardError } from "./errors.js";
 import { addressToScript, cellsCapacityCkb, scriptToAddress } from "./ckb/chain.js";
 import { isSecpLock } from "./ckb/ccc.js";
 import type { Script } from "./fiber/types.js";
@@ -28,6 +28,15 @@ export async function claimFaucet(body: { address?: unknown }) {
   const day = nowIso().slice(0, 10);
   const count = Number(kvGet(`faucet:day:${day}`) ?? 0);
   if (count >= CONFIG.faucetPerDay) throw new GuardError("faucet_daily_cap", `The demo's faucet cap (${CONFIG.faucetPerDay} claims per day) is used up; try again tomorrow (UTC) or use https://faucet.nervos.org/.`);
+  const { claimId, status } = await postFaucetClaim(address);
+  kvSet(`faucet:addr:${address}`, String(Date.now()));
+  kvSet(`faucet:day:${day}`, String(count + 1));
+  db.prepare("INSERT OR IGNORE INTO kv(key, value) VALUES(?, ?)").run(`faucet:log:${Date.now()}`, address);
+  return { address, amountCkb: 10000, claimId, status, note: "The faucet sends in a batch; it usually lands within a few minutes. Poll GET /api/balance?address=…" };
+}
+
+/** One claim of 10,000 testnet CKB from the public Nervos faucet. No local limits here; callers apply them. */
+export async function postFaucetClaim(address: string): Promise<{ claimId: string | null; status: string | null }> {
   const res = await fetch(CONFIG.faucetUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -38,19 +47,12 @@ export async function claimFaucet(body: { address?: unknown }) {
   });
   const text = await res.text();
   if (!res.ok) throw new GuardError("faucet_error", `faucet answered ${res.status}: ${text.slice(0, 200)}`);
-  let claimId: string | null = null;
-  let status: string | null = null;
   try {
     const j = JSON.parse(text) as { data?: { id?: string; attributes?: { status?: string } } };
-    claimId = j.data?.id ?? null;
-    status = j.data?.attributes?.status ?? null;
+    return { claimId: j.data?.id ?? null, status: j.data?.attributes?.status ?? null };
   } catch {
-    /* faucet answered 2xx with a non-JSON body */
+    return { claimId: null, status: null }; // 2xx with a non-JSON body
   }
-  kvSet(`faucet:addr:${address}`, String(Date.now()));
-  kvSet(`faucet:day:${day}`, String(count + 1));
-  db.prepare("INSERT OR IGNORE INTO kv(key, value) VALUES(?, ?)").run(`faucet:log:${Date.now()}`, address);
-  return { address, amountCkb: 10000, claimId, status, note: "The faucet sends in a batch; it usually lands within a few minutes. Poll GET /api/balance?address=…" };
 }
 
 const balCache = new Map<string, { at: number; ckb: number }>();

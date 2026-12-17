@@ -58,6 +58,12 @@ export const CONFIG = {
   faucetPerDay: num("XORV_FAUCET_PER_DAY", 30),
   faucetPerAddressS: num("XORV_FAUCET_PER_ADDRESS_S", 3600),
   faucetUrl: env("XORV_FAUCET_URL", "https://faucet-api.nervos.org/claim_events"),
+  // Ava is never left without a budget: when the live budget ends, the operator's key opens a new one.
+  autoRestore: env("XORV_AUTO_RESTORE", "1") !== "0",
+  restoreCkb: num("XORV_RESTORE_CKB", 600),
+  restoreMaxPerHour: num("XORV_RESTORE_MAX_PER_HOUR", 6),
+  // A visitor's browser-funded budget is closed back to the visitor's key after this many minutes (from submit).
+  browserBudgetMinutes: num("XORV_BROWSER_BUDGET_MIN", 15),
   // Hold invoices: a held payment lasts at most min(invoice expiry, final TLC expiry). Keep both short so a job's money
   // can never be stuck long: invoice expiry 15 min, final_expiry_delta 160 min (the minimum fnn 0.10.1 release accepts).
   jobInvoiceExpiryS: num("XORV_JOB_INVOICE_EXPIRY_S", 900),

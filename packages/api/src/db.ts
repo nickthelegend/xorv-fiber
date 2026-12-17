@@ -50,7 +50,16 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
 // columns added after the first deploy
-for (const sql of ["ALTER TABLE budget_channels ADD COLUMN owner_lock TEXT", "ALTER TABLE budget_channels ADD COLUMN owner_kind TEXT"]) {
+for (const sql of [
+  "ALTER TABLE budget_channels ADD COLUMN owner_lock TEXT",
+  "ALTER TABLE budget_channels ADD COLUMN owner_kind TEXT",
+  "ALTER TABLE budget_channels ADD COLUMN opened_reason TEXT",
+  "ALTER TABLE budget_channels ADD COLUMN ready_at TEXT",
+  "ALTER TABLE budget_channels ADD COLUMN expires_at TEXT",
+  "ALTER TABLE budget_channels ADD COLUMN revoked_at TEXT",
+  "ALTER TABLE budget_channels ADD COLUMN revoke_reason TEXT",
+  "ALTER TABLE payments ADD COLUMN budget_channel TEXT",
+]) {
   try {
     db.exec(sql);
   } catch {

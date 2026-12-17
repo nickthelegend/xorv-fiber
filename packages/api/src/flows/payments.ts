@@ -60,10 +60,13 @@ export function recordPayment(p: {
   const at = nowIso();
   const fee = p.fee ?? 0n;
   const route = routeFor(p.from, p.to);
+  // Ava's budget channel when she paid, so each budget can count its own payments (jobsPaid)
+  const budgetChannel =
+    p.from === "ava" ? ((db.prepare("SELECT channel_id FROM budget_channels WHERE is_current = 1").get() as { channel_id: string } | undefined)?.channel_id ?? null) : null;
   const r = db
     .prepare(
       `INSERT INTO payments(kind, flow, payment_hash, from_agent, to_agent, amount_shannons, fee_shannons, latency_ms,
-        job_id, subscription_id, item_id, status, error, route, at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        job_id, subscription_id, item_id, status, error, route, at, budget_channel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       p.kind,
@@ -81,6 +84,7 @@ export function recordPayment(p: {
       p.error ?? null,
       JSON.stringify(route),
       at,
+      budgetChannel,
     );
   const ev: PaymentEvent = {
     id: Number(r.lastInsertRowid),

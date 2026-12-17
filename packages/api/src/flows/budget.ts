@@ -17,6 +17,10 @@ import type { CkbTransaction, Script } from "../fiber/types.js";
 import { ownerLock, signFundingTx } from "../owner.js";
 import { addressToScript, cellsCapacityCkb, outputsToLockCkb, scriptToAddress, txStatus } from "../ckb/chain.js";
 import { anyToCccTx, cccClient, isSecpLock, lockArgsFromPubkey, toCccScript, toCccTx } from "../ckb/ccc.js";
+import { GuardError } from "../errors.js";
+import { postFaucetClaim } from "../faucet.js";
+
+export { GuardError };
 
 interface BudgetRow {
   channel_id: string;
@@ -31,16 +35,14 @@ interface BudgetRow {
   is_current: number;
   owner_lock: string | null; // JSON Script the channel was opened with: funding + shutdown script, and where revoke sends the leftover
   owner_kind: "server" | "browser" | null;
+  opened_reason: "owner_open" | "auto_restore" | "browser_fund" | null; // null = adopted / opened before this was recorded
+  ready_at: string | null; // when the channel became Ava's budget (ChannelReady)
+  expires_at: string | null; // browser budgets only: the server closes it back to the visitor's key at this time
+  revoked_at: string | null; // when the close was asked for
+  revoke_reason: "owner_revoke" | "browser_revoke" | "expired" | "handover" | "closed" | null;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-export class GuardError extends Error {
-  constructor(public code: string, message: string) {
-    super(message);
-    this.name = "GuardError";
-  }
-}
 
 function currentRow(): BudgetRow | undefined {
   return db.prepare("SELECT * FROM budget_channels WHERE is_current = 1").get() as BudgetRow | undefined;
@@ -84,7 +86,7 @@ export function spentTodayShannons(): bigint {
 function statusFor(c: Channel | undefined, row: BudgetRow): string {
   if (!c) return row.status === "revoked" ? "revoked" : row.status;
   const s = c.state.state_name;
-  if (s === "ChannelReady") return "active";
+  if (s === "ChannelReady") return row.status === "closing" ? "closing" : "active"; // a revoke is under way
   if (s === "ShuttingDown") return "closing";
   if (s === "Closed") return "revoked";
   return "opening";
@@ -95,21 +97,45 @@ async function budgetChannel(row: BudgetRow): Promise<Channel | undefined> {
   return all.find((c) => c.channel_id === row.channel_id);
 }
 
-export async function getBudget() {
-  const row = currentRow();
-  const history = (db.prepare("SELECT * FROM budget_channels ORDER BY opened_at DESC LIMIT 20").all() as unknown as BudgetRow[]).map((r) => ({
+/** Payments Ava made while this channel was her budget (job settles, atomic buys, subscription keysends). */
+function jobsPaidFor(channelId: string) {
+  const where = "FROM payments WHERE from_agent = 'ava' AND kind IN ('settled','paid','keysend') AND budget_channel = ?";
+  const agg = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CAST(amount_shannons AS INTEGER)), 0) AS total ${where}`).get(channelId) as { n: number; total: number | bigint };
+  const last = db.prepare(`SELECT payment_hash, kind, at ${where} ORDER BY id DESC LIMIT 1`).get(channelId) as { payment_hash: string; kind: string; at: string } | undefined;
+  return { count: Number(agg.n), totalCkb: money(BigInt(agg.total)).ckb, lastPaymentHash: last?.payment_hash ?? null, lastKind: last?.kind ?? null, lastAt: last?.at ?? null };
+}
+
+/** Everything the UI needs to redraw one budget's stepper after a reload. `c` = the live channel (omit to use the stored status). */
+function budgetFacts(r: BudgetRow, c?: Channel | null) {
+  const status = c !== undefined ? statusFor(c ?? undefined, r) : r.status;
+  const fundingTx = r.funding_tx ?? outpointTxHash(c?.channel_outpoint ?? null);
+  const closeTx = c?.shutdown_transaction_hash ?? r.close_tx;
+  return {
     channelId: r.channel_id,
-    status: r.status,
+    status,
+    isCurrent: r.is_current === 1,
     fundedBy: r.funded_by,
     ownerKind: r.owner_kind,
+    openedReason: r.opened_reason,
     closeTo: rowOwnerAddress(r),
-    fundingTx: r.funding_tx,
-    fundingTxUrl: r.funding_tx ? txUrl(r.funding_tx) : null,
-    closeTx: r.close_tx,
-    closeTxUrl: r.close_tx ? txUrl(r.close_tx) : null,
+    fundingAmountCkb: money(BigInt(r.funding_amount_shannons)).ckb,
+    fundingTx: fundingTx ?? null,
+    fundingTxUrl: fundingTx ? txUrl(fundingTx) : null,
     openedAt: r.opened_at,
+    readyAt: r.ready_at,
+    expiresAt: r.expires_at,
+    revokedAt: r.revoked_at,
+    revokeReason: r.revoke_reason,
+    closeTx: closeTx ?? null,
+    closeTxUrl: closeTx ? txUrl(closeTx) : null,
     closedAt: r.closed_at,
-  }));
+    jobsPaid: jobsPaidFor(r.channel_id),
+  };
+}
+
+export async function getBudget() {
+  const row = currentRow();
+  const history = (db.prepare("SELECT * FROM budget_channels ORDER BY opened_at DESC LIMIT 20").all() as unknown as BudgetRow[]).map((r) => budgetFacts(r));
   const spent = spentTodayShannons();
   const avaTok = auth.describe().tokens.find((t) => t.holder === "ava");
   const base = {
@@ -119,29 +145,65 @@ export async function getBudget() {
     closeTo: rowOwnerAddress(row),
     ownerKind: row?.owner_kind ?? null,
     pendingExternal: pendingView(),
+    restore: restoreView(),
+    browserBudgetMinutes: CONFIG.browserBudgetMinutes,
     avaToken: { enabled: auth.enabled, active: auth.enabled ? auth.avaActive : null, expiresAt: avaTok?.expiresAt ?? null, revokedAt: auth.avaRevokedAt },
     history,
   };
   if (!row) {
-    return { status: "none", channelId: null, fundedBy: null, fundingAmountCkb: null, spendableCkb: 0, inFlightCkb: 0, fundingTx: null, fundingTxUrl: null, closeTx: null, closeTxUrl: null, ...base };
+    return {
+      status: "none",
+      channelId: null,
+      fundedBy: null,
+      openedReason: null,
+      fundingAmountCkb: null,
+      spendableCkb: 0,
+      inFlightCkb: 0,
+      fundingTx: null,
+      fundingTxUrl: null,
+      closeTx: null,
+      closeTxUrl: null,
+      openedAt: null,
+      readyAt: null,
+      expiresAt: null,
+      revokedAt: null,
+      revokeReason: null,
+      closedAt: null,
+      jobsPaid: null,
+      ...base,
+    };
   }
   const c = await budgetChannel(row);
-  const status = statusFor(c, row);
-  const fundingTx = row.funding_tx ?? outpointTxHash(c?.channel_outpoint ?? null);
-  const closeTx = c?.shutdown_transaction_hash ?? row.close_tx;
+  const f = budgetFacts(row, c ?? null);
   return {
-    status,
+    status: f.status,
     channelId: row.channel_id,
     fundedBy: row.funded_by,
-    fundingAmountCkb: money(BigInt(row.funding_amount_shannons)).ckb,
-    spendableCkb: status === "active" && c ? money(hexToBig(c.local_balance)).ckb : 0,
+    openedReason: f.openedReason,
+    fundingAmountCkb: f.fundingAmountCkb,
+    spendableCkb: f.status === "active" && c ? money(hexToBig(c.local_balance)).ckb : 0,
     inFlightCkb: c ? money(hexToBig(c.offered_tlc_balance)).ckb : 0,
-    fundingTx,
-    fundingTxUrl: fundingTx ? txUrl(fundingTx) : null,
-    closeTx: closeTx ?? null,
-    closeTxUrl: closeTx ? txUrl(closeTx) : null,
+    fundingTx: f.fundingTx,
+    fundingTxUrl: f.fundingTxUrl,
+    closeTx: f.closeTx,
+    closeTxUrl: f.closeTxUrl,
+    openedAt: f.openedAt,
+    readyAt: f.readyAt,
+    expiresAt: f.expiresAt,
+    revokedAt: f.revokedAt,
+    revokeReason: f.revokeReason,
+    closedAt: f.closedAt,
+    jobsPaid: f.jobsPaid,
     ...base,
   };
+}
+
+/** One budget by channel id (current, waiting to take over, or closed), with its live channel state. */
+export async function getBudgetFacts(channelId: string) {
+  const row = rowByChannel(channelId.toLowerCase());
+  if (!row) throw new GuardError("not_found", `${channelId} is not one of Ava's budget channels.`);
+  const c = await budgetChannel(row);
+  return { ...budgetFacts(row, c ?? null), spendableCkb: c && c.state.state_name === "ChannelReady" ? money(hexToBig(c.local_balance)).ckb : 0, restore: restoreView() };
 }
 
 /** Throws a GuardError (shown to Ava and in chat) unless Ava may spend `amount` now. */
@@ -210,6 +272,7 @@ export async function initBudget(opts: { watch?: boolean } = {}): Promise<void> 
     }
   }
   await backfillOwnerLocks();
+  backfillPaymentBudgets();
   if (row) {
     const c = await budgetChannel(row);
     if (statusFor(c, row) === "active") auth.enableAva();
@@ -225,6 +288,19 @@ async function backfillOwnerLocks(): Promise<void> {
   db.prepare("UPDATE budget_channels SET owner_lock = ?, owner_kind = 'server', close_to = COALESCE(close_to, ?) WHERE owner_lock IS NULL").run(JSON.stringify(lock), scriptToAddress(lock));
 }
 
+/** Payments recorded before payments.budget_channel existed: attribute each to the newest budget opened before it. */
+function backfillPaymentBudgets(): void {
+  if (kvGet("backfill:payments.budget_channel")) return;
+  db.prepare(
+    `UPDATE payments SET budget_channel = (
+       SELECT b.channel_id FROM budget_channels b WHERE b.opened_at <= payments.at AND b.status != 'failed' ORDER BY b.opened_at DESC LIMIT 1)
+     WHERE from_agent = 'ava' AND budget_channel IS NULL`,
+  ).run();
+  kvSet("backfill:payments.budget_channel", nowIso());
+}
+
+const publishBudget = async () => bus.publish({ type: "budget", data: await getBudget() });
+
 let lastStatus = "";
 async function watchLoop(): Promise<void> {
   for (;;) {
@@ -233,10 +309,12 @@ async function watchLoop(): Promise<void> {
       await advancePending();
       await settleClosing();
       const row = currentRow();
+      let status = "none";
       if (row) {
         const c = await budgetChannel(row);
-        const status = statusFor(c, row);
-        if (status === "active" && row.status !== "active" && !auth.avaRevokedAt) {
+        status = statusFor(c, row);
+        if (status === "active" && !row.ready_at) db.prepare("UPDATE budget_channels SET ready_at = ? WHERE channel_id = ?").run(nowIso(), row.channel_id);
+        if (status === "active" && row.status !== "active" && row.status !== "closing" && !auth.avaRevokedAt) {
           db.prepare("UPDATE budget_channels SET status = 'active' WHERE channel_id = ?").run(row.channel_id);
           auth.enableAva();
         }
@@ -244,20 +322,210 @@ async function watchLoop(): Promise<void> {
           db.prepare("UPDATE budget_channels SET close_tx = ? WHERE channel_id = ?").run(c.shutdown_transaction_hash, row.channel_id);
           recordOnchain(c.shutdown_transaction_hash, "budget channel close → owner");
         }
-        if (status === "revoked" && row.status !== "revoked") {
-          db.prepare("UPDATE budget_channels SET status = 'revoked', closed_at = ? WHERE channel_id = ?").run(nowIso(), row.channel_id);
+        if (status === "closing" && !row.revoked_at) {
+          // closed by bottle or by hand, not through revoke
+          db.prepare("UPDATE budget_channels SET revoked_at = ?, revoke_reason = 'closed' WHERE channel_id = ?").run(nowIso(), row.channel_id);
         }
+        if (status === "revoked" && row.status !== "revoked") {
+          db.prepare("UPDATE budget_channels SET status = 'revoked', closed_at = ?, revoke_reason = COALESCE(revoke_reason, 'closed') WHERE channel_id = ?").run(nowIso(), row.channel_id);
+        }
+        if (status === "opening" && !c && Date.now() - Date.parse(row.opened_at) > 15 * 60_000) {
+          db.prepare("UPDATE budget_channels SET status = 'failed', closed_at = ? WHERE channel_id = ?").run(nowIso(), row.channel_id);
+          console.error(`budget ${row.channel_id} never opened (no channel after 15 min); marked failed`);
+          status = "failed";
+        }
+        // a visitor's budget is time-boxed: close it back to the visitor's key when it expires
+        if (status === "active" && row.owner_kind === "browser" && row.expires_at && Date.parse(row.expires_at) <= Date.now()) autoExpire(row);
         const key = `${row.channel_id}:${status}:${c?.shutdown_transaction_hash ?? ""}`;
         if (key !== lastStatus) {
           lastStatus = key;
-          bus.publish({ type: "budget", data: await getBudget() });
+          await publishBudget();
         }
       }
+      await maybeRestore(currentRow(), status);
     } catch (e) {
       console.error("budget watch:", (e as Error).message);
     }
     await sleep(5000);
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Never leave Ava without a budget. When the live budget ends (any revoke, expiry, or the channel closing for any
+// reason) and no other budget is about to take over, the operator's key opens a new one (CONFIG.restoreCkb).
+// Debounced: one restore at a time, exponential backoff after failures, at most CONFIG.restoreMaxPerHour per hour.
+// ---------------------------------------------------------------------------------------------------------------
+
+type RestoreStateName = "idle" | "restoring" | "ready" | "waiting_funds" | "failed" | "off";
+interface RestoreState {
+  state: RestoreStateName;
+  reason: string | null;
+  channelId: string | null;
+  fundingTx: string | null;
+  amountCkb: number;
+  startedAt: string | null;
+  readyAt: string | null;
+  error: string | null;
+  nextAttemptAt: string | null;
+  topUp: { claimId: string | null; at: string } | null;
+}
+let restore: RestoreState = {
+  state: "idle",
+  reason: null,
+  channelId: null,
+  fundingTx: null,
+  amountCkb: CONFIG.restoreCkb,
+  startedAt: null,
+  readyAt: null,
+  error: null,
+  nextAttemptAt: null,
+  topUp: null,
+};
+let restoreBusy = false;
+let restoreFailures = 0;
+let restoreNextAt = 0;
+
+function restoreView() {
+  const enabled = CONFIG.autoRestore && kvGet("autoRestore") !== "off";
+  return {
+    ...restore,
+    enabled,
+    message:
+      restore.state === "restoring"
+        ? "Restoring Ava's budget…"
+        : restore.state === "ready"
+          ? "Ava's budget is ready again."
+          : restore.state === "waiting_funds"
+            ? "Restoring Ava's budget: waiting for the operator wallet to be topped up from the faucet."
+            : restore.state === "failed"
+              ? `Restoring Ava's budget failed: ${restore.error ?? "unknown error"}. Next try ${restore.nextAttemptAt ?? "soon"}.`
+              : restore.state === "off"
+                ? "Auto-restore is off (the operator revoked with restore: false)."
+                : null,
+  };
+}
+
+async function setRestore(patch: Partial<RestoreState>): Promise<void> {
+  restore = { ...restore, ...patch };
+  await publishBudget();
+}
+
+/** Why the live budget ended, for the restore banner. */
+function endReason(row: BudgetRow | undefined, status: string): string {
+  if (!row) return "no_budget";
+  if (row.revoke_reason) return row.revoke_reason;
+  return status === "failed" ? "open_failed" : "closed";
+}
+
+async function maybeRestore(row: BudgetRow | undefined, status: string): Promise<void> {
+  const ended = !row || status === "closing" || status === "revoked" || status === "failed";
+  if (!ended) {
+    if (!row) return;
+    if (status === "opening" && row.opened_reason === "auto_restore" && restore.state === "idle") {
+      // after a server restart: the restored channel is still opening
+      await setRestore({ state: "restoring", reason: "restart", channelId: row.channel_id, fundingTx: row.funding_tx, startedAt: row.opened_at });
+    } else if (status === "active") {
+      restoreFailures = 0;
+      restoreNextAt = 0;
+      const mine = row.channel_id === restore.channelId && (restore.state === "restoring" || restore.state === "ready");
+      if (mine && restore.state === "restoring") {
+        console.log(`budget restore: ${row.channel_id} is ready; Ava can pay again`);
+        await setRestore({ state: "ready", readyAt: nowIso(), error: null, nextAttemptAt: null });
+      } else if (!mine && restore.state !== "idle") {
+        // another budget (a visitor's, or one the operator opened by hand) is live: nothing left to restore
+        await setRestore({ state: "idle", error: null, nextAttemptAt: null });
+      }
+    }
+    return;
+  }
+  if (!CONFIG.autoRestore || kvGet("autoRestore") === "off") {
+    if (restore.state !== "off") await setRestore({ state: "off" });
+    return;
+  }
+  // another budget is about to take over: a visitor's funded channel waiting for ChannelReady
+  if (db.prepare("SELECT 1 FROM budget_channels WHERE is_current = 0 AND status = 'opening'").get()) return;
+  if (restoreBusy || Date.now() < restoreNextAt) return;
+  const sinceHour = new Date(Date.now() - 3600_000).toISOString();
+  const recent = (db.prepare("SELECT COUNT(*) AS n FROM budget_channels WHERE opened_reason = 'auto_restore' AND opened_at >= ?").get(sinceHour) as { n: number }).n;
+  if (recent >= CONFIG.restoreMaxPerHour) {
+    restoreNextAt = Date.now() + 10 * 60_000;
+    const error = `${recent} automatic restores in the last hour (cap ${CONFIG.restoreMaxPerHour}); something keeps closing Ava's budget. Holding for 10 min.`;
+    console.error(`BUDGET RESTORE HELD: ${error}`);
+    await setRestore({ state: "failed", error, nextAttemptAt: new Date(restoreNextAt).toISOString() });
+    return;
+  }
+  restoreBusy = true;
+  void runRestore(endReason(row, status)).finally(() => (restoreBusy = false));
+}
+
+async function runRestore(reason: string): Promise<void> {
+  const amountCkb = CONFIG.restoreCkb;
+  console.log(`budget restore (${reason}): opening a ${amountCkb} CKB operator budget for Ava`);
+  await setRestore({ state: "restoring", reason, channelId: null, fundingTx: null, amountCkb, startedAt: nowIso(), readyAt: null, error: null, nextAttemptAt: null });
+  try {
+    const funds = await ensureOperatorFunds(amountCkb);
+    if (!funds.ok) {
+      restoreNextAt = Date.now() + 30_000;
+      if (restore.state !== "waiting_funds") console.error(`BUDGET RESTORE WAITING: ${funds.message}`);
+      await setRestore({ state: "waiting_funds", error: funds.message, nextAttemptAt: new Date(restoreNextAt).toISOString() });
+      return;
+    }
+    const r = await openBudget(amountCkb, "auto_restore");
+    restoreFailures = 0;
+    console.log(`budget restore: opened ${r.channelId} (funding ${r.fundingTx}); waiting for ChannelReady`);
+    await setRestore({ state: "restoring", channelId: r.channelId, fundingTx: r.fundingTx });
+  } catch (e) {
+    restoreFailures++;
+    const backoff = Math.min(30 * 60_000, 60_000 * 2 ** (restoreFailures - 1));
+    restoreNextAt = Date.now() + backoff;
+    const error = (e as Error).message;
+    console.error(`BUDGET RESTORE FAILED (attempt ${restoreFailures}): ${error}. Next try in ${Math.round(backoff / 1000)} s.`);
+    await setRestore({ state: "failed", error, nextAttemptAt: new Date(restoreNextAt).toISOString() });
+  }
+}
+
+/** The operator wallet must hold the restore amount + change + fee. Low (under 3 restores' worth): claim from the faucet. */
+async function ensureOperatorFunds(amountCkb: number): Promise<{ ok: boolean; haveCkb: number; message: string }> {
+  const lock = await ownerLock();
+  const address = scriptToAddress(lock);
+  const need = amountCkb + 62;
+  const have = await cellsCapacityCkb(lock);
+  let note = "";
+  if (have < need * 3) {
+    const last = Number(kvGet("faucet:operator:last") ?? 0);
+    if (Date.now() - last > CONFIG.faucetPerAddressS * 1000) {
+      try {
+        const c = await postFaucetClaim(address);
+        kvSet("faucet:operator:last", String(Date.now()));
+        restore.topUp = { claimId: c.claimId, at: nowIso() };
+        console.log(`operator wallet low (${have} CKB): faucet claim ${c.claimId ?? "?"} for ${address}`);
+        note = " A faucet claim was sent; it usually lands within a minute or two.";
+      } catch (e) {
+        console.error(`OPERATOR TOP-UP FAILED: ${(e as Error).message}`);
+        note = ` Faucet top-up failed: ${(e as Error).message}`;
+      }
+    } else {
+      note = " A faucet claim was already sent in the last hour.";
+    }
+  }
+  if (have >= need) return { ok: true, haveCkb: have, message: `operator wallet holds ${have} CKB.${note}` };
+  return { ok: false, haveCkb: have, message: `the operator wallet holds ${have} CKB; a ${amountCkb} CKB budget needs ${need}.${note}` };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Time-boxed visitor budgets
+// ---------------------------------------------------------------------------------------------------------------
+
+const closingNow = new Set<string>(); // channels with a close in flight in this process
+const autoExpireTried = new Map<string, number>();
+
+function autoExpire(row: BudgetRow): void {
+  if (closingNow.has(row.channel_id)) return;
+  const last = autoExpireTried.get(row.channel_id) ?? 0;
+  if (Date.now() - last < 2 * 60_000) return; // retry a failed close every 2 min, not every loop
+  autoExpireTried.set(row.channel_id, Date.now());
+  console.log(`budget ${row.channel_id} expired (${CONFIG.browserBudgetMinutes} min visitor budget); closing it to ${rowOwnerAddress(row)}`);
+  void revokeBudget(row.channel_id, { reason: "expired" }).catch((e) => console.error(`AUTO-EXPIRE CLOSE FAILED for ${row.channel_id}: ${(e as Error).message}`));
 }
 
 /** A browser-funded channel waits (is_current = 0, status opening) until ChannelReady, then takes over as Ava's budget. */
@@ -266,10 +534,18 @@ async function advancePending(): Promise<void> {
   for (const r of rows) {
     const c = await budgetChannel(r);
     if (c?.state.state_name === "ChannelReady") {
-      await handover(r);
+      if (r.expires_at && Date.parse(r.expires_at) <= Date.now()) {
+        // it took longer to open than the visitor's whole budget window: give it straight back
+        db.prepare("UPDATE budget_channels SET status = 'closing', ready_at = ?, revoked_at = ?, revoke_reason = 'expired' WHERE channel_id = ?").run(nowIso(), nowIso(), r.channel_id);
+        console.log(`budget ${r.channel_id} was ready only after it expired; closing it to its owner without a handover`);
+        void closeRow(r);
+      } else {
+        await handover(r);
+      }
     } else if (c?.state.state_name === "Closed" || (!c && Date.now() - Date.parse(r.opened_at) > 15 * 60_000)) {
       db.prepare("UPDATE budget_channels SET status = 'failed', closed_at = ? WHERE channel_id = ?").run(nowIso(), r.channel_id);
-      bus.publish({ type: "budget", data: await getBudget() });
+      console.error(`browser budget ${r.channel_id} failed to open (${c ? "channel closed" : "no channel after 15 min"})`);
+      await publishBudget();
     }
   }
 }
@@ -278,26 +554,51 @@ async function advancePending(): Promise<void> {
 async function handover(next: BudgetRow): Promise<void> {
   const prev = currentRow();
   db.prepare("UPDATE budget_channels SET is_current = 0").run();
-  db.prepare("UPDATE budget_channels SET is_current = 1, status = 'active' WHERE channel_id = ?").run(next.channel_id);
+  db.prepare("UPDATE budget_channels SET is_current = 1, status = 'active', ready_at = COALESCE(ready_at, ?) WHERE channel_id = ?").run(nowIso(), next.channel_id);
   auth.avaRevokedAt = null;
   auth.enableAva();
   lastStatus = "";
   console.log(`budget handover → ${next.channel_id} (${next.owner_kind} owner ${rowOwnerAddress(next)})`);
-  bus.publish({ type: "budget", data: await getBudget() });
-  if (prev && prev.channel_id !== next.channel_id) {
+  await publishBudget();
+  if (prev && prev.channel_id !== next.channel_id && prev.status !== "revoked" && prev.status !== "failed") {
     const pc = await budgetChannel(prev);
-    if (pc?.state.state_name === "ChannelReady") {
-      db.prepare("UPDATE budget_channels SET status = 'closing' WHERE channel_id = ?").run(prev.channel_id);
-      await beforeRevoke();
-      await closeToOwner(prev.channel_id, rowLock(prev)).catch((e) => console.error(`handover close of ${prev.channel_id}:`, (e as Error).message));
-    } else if (prev.status === "active" || prev.status === "opening") {
-      db.prepare("UPDATE budget_channels SET status = ? WHERE channel_id = ?").run(pc?.state.state_name === "Closed" ? "revoked" : "closing", prev.channel_id);
+    const now = nowIso();
+    if (pc?.state.state_name === "Closed") {
+      db.prepare("UPDATE budget_channels SET status = 'revoked', closed_at = COALESCE(closed_at, ?) WHERE channel_id = ?").run(now, prev.channel_id);
+    } else {
+      // still opening, ready or already shutting down: settleClosing closes it to its owner once it can
+      db.prepare("UPDATE budget_channels SET status = 'closing', revoked_at = COALESCE(revoked_at, ?), revoke_reason = COALESCE(revoke_reason, 'handover') WHERE channel_id = ?").run(
+        now,
+        prev.channel_id,
+      );
+      if (pc?.state.state_name === "ChannelReady") {
+        closingNow.add(prev.channel_id); // settleClosing must not start a second close meanwhile
+        void (async () => {
+          await beforeRevoke().catch((e) => console.error("handover beforeRevoke:", (e as Error).message));
+          closingNow.delete(prev.channel_id);
+          await closeRow(prev);
+          await publishBudget();
+        })();
+      }
     }
-    bus.publish({ type: "budget", data: await getBudget() });
+    await publishBudget();
   }
 }
 
-/** Earlier budget channels that are closing: record their close tx and mark them revoked once closed. */
+/** Close a (non-current) budget row's channel to its own owner lock, once at a time per channel. */
+async function closeRow(r: BudgetRow): Promise<void> {
+  if (closingNow.has(r.channel_id)) return;
+  closingNow.add(r.channel_id);
+  try {
+    await closeToOwner(r.channel_id, rowLock(r));
+  } catch (e) {
+    console.error(`close of budget ${r.channel_id} to its owner failed: ${(e as Error).message}`);
+  } finally {
+    closingNow.delete(r.channel_id);
+  }
+}
+
+/** Earlier budget channels that are closing: close them if still open, record their close tx, mark them revoked once closed. */
 async function settleClosing(): Promise<void> {
   const rows = db.prepare("SELECT * FROM budget_channels WHERE is_current = 0 AND status = 'closing'").all() as unknown as BudgetRow[];
   for (const r of rows) {
@@ -306,7 +607,19 @@ async function settleClosing(): Promise<void> {
       db.prepare("UPDATE budget_channels SET close_tx = ? WHERE channel_id = ?").run(c.shutdown_transaction_hash, r.channel_id);
       recordOnchain(c.shutdown_transaction_hash, `budget channel ${r.channel_id.slice(0, 10)}… closed → its owner`);
     }
-    if (c?.state.state_name === "Closed") db.prepare("UPDATE budget_channels SET status = 'revoked', closed_at = ? WHERE channel_id = ?").run(nowIso(), r.channel_id);
+    if (c?.state.state_name === "Closed") {
+      db.prepare("UPDATE budget_channels SET status = 'revoked', closed_at = ? WHERE channel_id = ?").run(nowIso(), r.channel_id);
+      await publishBudget();
+    } else if (c?.state.state_name === "ChannelReady" && !closingNow.has(r.channel_id)) {
+      // asked to close but still open (it was still opening at handover, or an earlier close attempt failed): retry every 2 min
+      const asked = r.revoked_at ? Date.parse(r.revoked_at) : 0;
+      const tried = autoExpireTried.get(r.channel_id) ?? asked;
+      if (Date.now() - tried > 2 * 60_000 || !r.revoked_at) {
+        autoExpireTried.set(r.channel_id, Date.now());
+        if (!r.revoked_at) db.prepare("UPDATE budget_channels SET revoked_at = ?, revoke_reason = COALESCE(revoke_reason, 'handover') WHERE channel_id = ?").run(nowIso(), r.channel_id);
+        void closeRow(r);
+      }
+    }
   }
 }
 
@@ -357,7 +670,7 @@ export async function openOwnerFundedChannel(amountCkb: number): Promise<{ chann
   return { channelId: sub.channel_id ?? opened.channel_id, fundingTx: sub.funding_tx_hash, openMs, ownerLock: lock };
 }
 
-export async function openBudget(amountCkb: number) {
+export async function openBudget(amountCkb: number, reason: "owner_open" | "auto_restore" = "owner_open") {
   const row = currentRow();
   if (row) {
     const c = await budgetChannel(row);
@@ -367,8 +680,9 @@ export async function openBudget(amountCkb: number) {
   const r = await openOwnerFundedChannel(amountCkb);
   db.prepare("UPDATE budget_channels SET is_current = 0").run();
   db.prepare(
-    "INSERT INTO budget_channels(channel_id, funded_by, funding_amount_shannons, funding_tx, close_to, status, opened_at, is_current, owner_lock, owner_kind) VALUES(?,?,?,?,?,?,?,1,?,?)",
-  ).run(r.channelId, "owner", ckbToShannons(amountCkb).toString(), r.fundingTx, scriptToAddress(r.ownerLock), "opening", nowIso(), JSON.stringify(r.ownerLock), "server");
+    "INSERT INTO budget_channels(channel_id, funded_by, funding_amount_shannons, funding_tx, close_to, status, opened_at, is_current, owner_lock, owner_kind, opened_reason) VALUES(?,?,?,?,?,?,?,1,?,?,?)",
+  ).run(r.channelId, "owner", ckbToShannons(amountCkb).toString(), r.fundingTx, scriptToAddress(r.ownerLock), "opening", nowIso(), JSON.stringify(r.ownerLock), "server", reason);
+  if (reason === "owner_open") kvSet("autoRestore", "on"); // the operator opening a budget by hand turns auto-restore back on
   // a new budget is a new grant from the owner: Ava gets a fresh token once the channel is ready (watchLoop)
   auth.avaRevokedAt = null;
   lastStatus = "";
@@ -417,20 +731,42 @@ export function setBeforeRevoke(fn: BeforeRevoke): void {
   beforeRevoke = fn;
 }
 
-export async function revokeBudget(channelId?: string) {
+export type RevokeReason = "owner_revoke" | "browser_revoke" | "expired";
+
+export async function revokeBudget(channelId?: string, opts: { reason?: RevokeReason; restore?: boolean } = {}) {
   const row = currentRow();
   const target = channelId ?? row?.channel_id;
   if (!target) throw new GuardError("no_budget", "There is no budget channel to revoke.");
   const targetRow = rowByChannel(target);
   if (!targetRow) throw new GuardError("not_found", `${target} is not one of Ava's budget channels.`);
   const lock = rowLock(targetRow);
-  const tokenRevokedAt = auth.revokeAva();
-  if (target === row?.channel_id) db.prepare("UPDATE budget_channels SET status = 'closing' WHERE channel_id = ?").run(target);
-  await beforeRevoke(); // cancel held jobs and stop subscriptions so no TLC blocks the close
-  const r = await closeToOwner(target, lock);
-  lastStatus = "";
-  bus.publish({ type: "budget", data: await getBudget() });
-  return { ...r, status: r.closeTx ? "closing" : "closing", tokenRevokedAt };
+  if (closingNow.has(target)) throw new GuardError("budget_closing", "This budget channel is already being closed to its owner.");
+  const ch = await budgetChannel(targetRow);
+  const state = ch?.state.state_name ?? "missing";
+  if (state !== "ChannelReady") {
+    if (state === "ShuttingDown" || state === "Closed") throw new GuardError("budget_closing", `This budget channel is already ${state === "Closed" ? "closed" : "closing"}; the leftover goes to ${scriptToAddress(lock)}.`);
+    throw new GuardError("budget_opening", `This budget channel is ${state}; it can be revoked once it is ready (about a minute after funding).`);
+  }
+  closingNow.add(target);
+  try {
+    const isCurrent = target === row?.channel_id;
+    const tokenRevokedAt = isCurrent ? auth.revokeAva() : auth.avaRevokedAt;
+    const reason: RevokeReason = opts.reason ?? (targetRow.owner_kind === "browser" ? "browser_revoke" : "owner_revoke");
+    db.prepare("UPDATE budget_channels SET status = 'closing', revoked_at = ?, revoke_reason = ? WHERE channel_id = ?").run(nowIso(), reason, target);
+    if (opts.restore === false) {
+      kvSet("autoRestore", "off");
+      console.log("auto-restore turned off by the operator's revoke (restore: false)");
+    }
+    lastStatus = "";
+    await publishBudget(); // status closing at once; the restore banner follows from the watcher
+    if (isCurrent) await beforeRevoke(); // cancel held jobs and stop subscriptions so no TLC blocks the close
+    const r = await closeToOwner(target, lock);
+    lastStatus = "";
+    await publishBudget();
+    return { ...r, status: "closing", reason, revokedAt: rowByChannel(target)?.revoked_at ?? null, tokenRevokedAt, autoRestore: CONFIG.autoRestore && kvGet("autoRestore") !== "off" };
+  } finally {
+    closingNow.delete(target);
+  }
 }
 
 /** Background: wait for a close tx to commit, then mark it. */
@@ -565,6 +901,8 @@ export async function prepareExternal(body: { ownerLock?: unknown; ownerAddress?
       howTo:
         "With CCC: tx = ccc.Transaction.from(unsignedTxCcc); signed = await new ccc.SignerCkbPrivateKey(client, key).signOnlyTransaction(tx); POST /api/budget/external/submit {channelId, signedTx: {witnesses: signed.witnesses}}. Raw: sign `message` (32 bytes, no extra hashing) with recoverable secp256k1, put r|s|v (65 bytes) into WitnessArgs.lock of witnesses[witnessIndex]. Only witnesses may change.",
     },
+    budgetMinutes: CONFIG.browserBudgetMinutes,
+    budgetNote: `Once submitted, this budget lasts ${CONFIG.browserBudgetMinutes} minutes; then the server closes it back to your key and Ava returns to the operator's budget.`,
     prepareMs: openMs,
   };
 }
@@ -622,9 +960,11 @@ export async function submitExternal(body: { channelId?: unknown; signedTx?: unk
   const submitMs = Math.round(performance.now() - t0);
   const channelId = sub.channel_id ?? p.channelId;
   const addr = scriptToAddress(p.ownerLock);
+  const openedAt = nowIso();
+  const expiresAt = new Date(Date.now() + CONFIG.browserBudgetMinutes * 60_000).toISOString();
   db.prepare(
-    "INSERT OR REPLACE INTO budget_channels(channel_id, funded_by, funding_amount_shannons, funding_tx, close_to, status, opened_at, is_current, owner_lock, owner_kind) VALUES(?,?,?,?,?,?,?,0,?,?)",
-  ).run(channelId, "owner", ckbToShannons(p.amountCkb).toString(), sub.funding_tx_hash, addr, "opening", nowIso(), JSON.stringify(p.ownerLock), "browser");
+    "INSERT OR REPLACE INTO budget_channels(channel_id, funded_by, funding_amount_shannons, funding_tx, close_to, status, opened_at, is_current, owner_lock, owner_kind, opened_reason, expires_at) VALUES(?,?,?,?,?,?,?,0,?,?,?,?)",
+  ).run(channelId, "owner", ckbToShannons(p.amountCkb).toString(), sub.funding_tx_hash, addr, "opening", openedAt, JSON.stringify(p.ownerLock), "browser", "browser_fund", expiresAt);
   recordOnchain(sub.funding_tx_hash, `browser-owner-funded channel ${channelId.slice(0, 10)}… (Ava ↔ bottle)`);
   pending = null;
   invalidateChannels();
@@ -636,7 +976,10 @@ export async function submitExternal(body: { channelId?: unknown; signedTx?: unk
     fundingTx: sub.funding_tx_hash,
     fundingTxUrl: txUrl(sub.funding_tx_hash),
     submitMs,
-    note: "When the channel is ready (about a minute) it becomes Ava's budget and the previous budget channel is closed to its own owner.",
+    openedAt,
+    expiresAt,
+    budgetMinutes: CONFIG.browserBudgetMinutes,
+    note: `When the channel is ready (about a minute) it becomes Ava's budget and the previous budget channel is closed to its own owner. This is a ${CONFIG.browserBudgetMinutes}-minute demo budget: at expiresAt the server closes it back to your key (revoke earlier any time), then reopens the operator's budget so the demo keeps working.`,
   };
 }
 

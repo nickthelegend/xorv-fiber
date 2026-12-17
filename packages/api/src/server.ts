@@ -10,7 +10,7 @@ import { chat, type ChatEvent } from "./agents/ava.js";
 import { getJob, listJobs } from "./flows/jobs.js";
 import { listPayments } from "./flows/payments.js";
 import { listSubscriptions } from "./flows/subscriptions.js";
-import { GuardError, getBudget, openBudget, prepareExternal, revokeBudget, setLimits, submitExternal, verifyRevokeProof, waitCommitted } from "./flows/budget.js";
+import { GuardError, getBudget, getBudgetFacts, openBudget, prepareExternal, revokeBudget, setLimits, submitExternal, verifyRevokeProof, waitCommitted } from "./flows/budget.js";
 import { balance, claimFaucet } from "./faucet.js";
 import { viewClient } from "./nodes.js";
 import { db, recordOnchain } from "./db.js";
@@ -148,6 +148,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   if (req.method === "GET" && path === "/api/state") return json(res, 200, await buildState());
   if (req.method === "GET" && path === "/api/budget") return json(res, 200, await getBudget());
+  if (req.method === "GET" && /^\/api\/budget\/0x[0-9a-fA-F]{64}$/.test(path)) return json(res, 200, await getBudgetFacts(path.slice("/api/budget/".length)));
   if (req.method === "GET" && path === "/api/providers") return json(res, 200, { providers: await listProviders() });
   if (req.method === "GET" && path === "/api/jobs") {
     const limit = Math.min(200, Number(url.searchParams.get("limit") ?? 50) || 50);
@@ -228,13 +229,15 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method === "POST" && path === "/api/budget/revoke") {
     const body = await readBody(req);
     let channelId = typeof body.channelId === "string" ? body.channelId.toLowerCase() : undefined;
-    if (!ownerOk(req)) {
+    const operator = ownerOk(req);
+    if (!operator) {
       // a browser owner proves they hold the key the channel was funded from
       if (!body.proof) return fail(res, 401, "unauthorized", "owner token (Authorization: Bearer …) or an owner key proof {proof: {message, signature, publicKey}} is required");
       channelId = verifyRevokeProof(channelId, body.proof);
     }
     stateCacheBust();
-    const r = await revokeBudget(channelId);
+    // only the operator may switch auto-restore off (restore: false); a visitor's revoke always brings the operator budget back
+    const r = await revokeBudget(channelId, { reason: operator ? "owner_revoke" : "browser_revoke", restore: operator && body.restore === false ? false : undefined });
     if (r.closeTx) {
       const closeTx = r.closeTx;
       void waitCommitted(closeTx).then(async (s) => {
@@ -269,6 +272,7 @@ const GUARD_STATUS: Record<string, number> = {
   prepare_pending: 409,
   budget_opening: 409,
   budget_exists: 409,
+  budget_closing: 409,
   prepare_expired: 410,
   faucet_error: 502,
 };
