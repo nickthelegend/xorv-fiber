@@ -193,6 +193,7 @@ export async function giveCredits(p: { requestId?: unknown; amountCkb?: unknown;
   const amount = BigInt(r.amount_shannons);
   if (amount > ckbToShannons(CONFIG.giftCapCkb)) throw new GuardError("over_gift_cap", `${money(amount).ckb} CKB is above the gift cap of ${CONFIG.giftCapCkb} CKB.`);
   await spendGuard(amount, "gift");
+  const before = await getBudget().catch(() => null);
 
   const t0 = performance.now();
   try {
@@ -221,8 +222,17 @@ export async function giveCredits(p: { requestId?: unknown; amountCkb?: unknown;
     r.id,
   );
   const ev = recordPayment({ kind: "paid", flow: "gift", paymentHash: r.payment_hash, from: "ava", to: "kai", amount, fee, latencyMs: done.ms, requestId: r.id, status: "Success" });
-  invalidateChannels();
-  const [w, b] = await Promise.all([kaiWallet().catch(() => null), getBudget().catch(() => null)]);
+  // both nodes update their channel a moment after the payment succeeds: read until the gift shows (max ~3 s)
+  let w: Awaited<ReturnType<typeof kaiWallet>> | null = null;
+  let b: Awaited<ReturnType<typeof getBudget>> | null = null;
+  for (let i = 0; i < 15; i++) {
+    invalidateChannels();
+    [w, b] = await Promise.all([kaiWallet().catch(() => null), getBudget().catch(() => null)]);
+    const kaiMoved = w !== null && BigInt(w.spendableShannons) >= amount;
+    const avaMoved = !before || before.spendableCkb == null || (b?.spendableCkb ?? before.spendableCkb) < before.spendableCkb;
+    if (kaiMoved && avaMoved) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   publishCredits();
   if (b) bus.publish({ type: "budget", data: b });
   return {
@@ -250,11 +260,17 @@ export async function returnCredits(p: { amountCkb?: unknown } = {}) {
     if (!Number.isFinite(n) || n <= 0) throw new GuardError("bad_amount", "amountCkb must be a positive number");
     amount = ckbToShannons(n);
   } else {
-    // everything that is left, minus room for routing fees (0.4%, rounded down to whole shannons)
-    amount = (local * 996n) / 1000n;
+    // everything that is left: ask the node what routing costs (dry run), so Kai ends at ~0 rather than keeping a fee buffer
+    let fee = local / 250n + 1n;
+    for (let i = 0; i < 2; i++) {
+      const dry = await kaiClient.sendPayment({ target_pubkey: target, amount: bigToHex(local - fee), keysend: true, dry_run: true }).catch(() => null);
+      if (!dry) break;
+      fee = hexToBig(dry.fee) + 1n;
+    }
+    amount = local - fee;
   }
   if (amount < 100_000_000n) throw new GuardError("nothing_to_return", `Kai has ${w.spendableCkb} CKB; there is nothing (≥ 1 CKB) to return.`);
-  if (amount + amount / 250n > local) throw new GuardError("out_of_credits", `Kai has ${w.spendableCkb} CKB; he cannot return ${money(amount).ckb} CKB plus fees.`);
+  if (amount > local) throw new GuardError("out_of_credits", `Kai has ${w.spendableCkb} CKB; he cannot return ${money(amount).ckb} CKB plus fees.`);
   const t0 = performance.now();
   const sent = await kaiClient.sendPayment({ target_pubkey: target, amount: bigToHex(amount), keysend: true, max_fee_amount: bigToHex(amount / 100n + 1n), max_fee_rate: "0xa" });
   const done = await waitPayment(kaiClient, sent.payment_hash, ["Success", "Failed"], t0);
@@ -266,8 +282,13 @@ export async function returnCredits(p: { amountCkb?: unknown } = {}) {
   }
   const fee = hexToBig(done.payment.fee);
   recordPayment({ kind: "keysend", flow: "return", paymentHash: sent.payment_hash, from: "kai", to: "ava", amount, fee, latencyMs: done.ms, status: "Success" });
-  invalidateChannels();
-  const w2 = await kaiWallet().catch(() => null);
+  let w2: Awaited<ReturnType<typeof kaiWallet>> | null = null;
+  for (let i = 0; i < 15; i++) {
+    invalidateChannels();
+    w2 = await kaiWallet().catch(() => null);
+    if (w2 && BigInt(w2.spendableShannons) <= local - amount) break;
+    await new Promise((r) => setTimeout(r, 200));
+  }
   publishCredits();
   const b = await getBudget().catch(() => null);
   if (b) bus.publish({ type: "budget", data: b });

@@ -64,7 +64,7 @@ export const PROVIDER_INFO: Record<
     name: "Hazy",
     tagline: "Cheap and fast page summaries",
     disclosure:
-      "Hazy runs on a deliberately weak, corner-cutting prompt (skims the first part of the page, paraphrases its 'quotes', fills gaps from memory) so the verifier can be seen failing real output. Its output is real Claude Haiku output, not scripted.",
+      "Hazy runs on a deliberately weak, corner-cutting prompt (skims the first part of the page, ignores the buyer's instructions, paraphrases its 'quotes', fills gaps from memory) so the verifier can be seen failing real output. Its output is real Claude Haiku output, not scripted.",
   },
   lexi: {
     name: "Lexi",
@@ -111,7 +111,8 @@ export async function doExtract(
   if (page.text.length < 200) throw new Error("the page has almost no readable text (it may need JavaScript)");
   const careful = provider === "scout";
   const text = careful ? page.text.slice(0, 60_000) : page.text.slice(0, 1_500);
-  const user = `TASK: ${input.instructions?.trim() || "Key facts from this page."}
+  // Hazy cuts corners: it never reads the buyer's instructions (a buyer asking for "exact quotes" changes nothing)
+  const user = `TASK: ${(careful && input.instructions?.trim()) || "Key facts from this page."}
 URL: ${page.finalUrl}
 PAGE TITLE: ${page.title || "(none)"}
 PAGE TEXT${careful ? "" : " (first part only)"}:
