@@ -174,3 +174,17 @@
     display: none;
   }
 }
+/* automatic budget restore: owner → Ava drawn as a live dashed line until ChannelReady */
+.switchboard .leg-owner.is-restoring .leg-line {
+  stroke: var(--live);
+  stroke-dasharray: 7 5;
+  stroke-width: 2.5;
+  opacity: 1;
+}
+.switchboard .leg-owner.is-restoring .leg-label {
+  fill: var(--live);
+}
+.switchboard .leg.is-opening .leg-line {
+  stroke-dasharray: 7 5;
+  opacity: 0.6;
+}

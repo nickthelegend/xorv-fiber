@@ -98,6 +98,8 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
   }, [path, reduced, loop, pulse?.id]);
 
   const budget = state?.budget;
+  const restoring = !!budget?.restore && (budget.restore.state === "restoring" || budget.restore.state === "waiting_funds");
+  const opening = restoring && budget?.status !== "active";
   const ownerCkb = state?.owner.onchainCkb;
   const kindClass = pulse ? `k-${pulse.kind}` : "";
   const label = (id: string) => nodes.get(id)?.name ?? agentName(id);
@@ -108,8 +110,9 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
     return n.channels.filter((c) => c.state === "ChannelReady").reduce((s, c) => s + (c.remoteCkb || 0), 0);
   };
 
-  const avaSub =
-    budget?.status === "active" && budget.spendableCkb != null
+  const avaSub = opening
+    ? "restoring…"
+    : budget?.status === "active" && budget.spendableCkb != null
       ? `${ckb(budget.spendableCkb, 2)} CKB`
       : budget
         ? budget.status === "none"
@@ -148,18 +151,18 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
 
       {/* owner → Ava: the owner's wallet funds the budget channel on chain; revoke returns the rest */}
       {showOwner && (
-        <g className="leg leg-owner">
+        <g className={`leg leg-owner ${restoring ? "is-restoring" : ""}`}>
           <path d={ownerLeg} className="leg-line dashed" />
-          {!compact && (
+          {(!compact || restoring) && (
             <text x={(POS.owner.x + POS.ava.x) / 2 + 2} y={POS.owner.y - 12} className="leg-label" textAnchor="middle">
-              funds
+              {restoring ? "restoring" : "funds"}
             </text>
           )}
         </g>
       )}
 
       {/* Ava ↔ bottle: Ava's budget channel */}
-      <g className={`leg ${target ? "is-active" : ""}`}>
+      <g className={`leg ${target ? "is-active" : ""} ${opening ? "is-opening" : ""}`}>
         <path d={avaLeg} className="leg-line" stroke={`url(#beam-${uid})`} />
         {!compact && (
           <text x={(POS.ava.x + POS.bottle.x) / 2 - 3} y={POS.ava.y + 20} className="leg-label leg-label-sm" textAnchor="middle">

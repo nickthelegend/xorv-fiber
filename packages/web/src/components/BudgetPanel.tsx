@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { getJson, HttpError, postJson } from "../api/client";
-import type { Budget, PaymentEvent, State } from "../api/types";
+import type { Budget, BudgetFacts, PaymentEvent, State } from "../api/types";
 import { addressUrl, OWNER_TOKEN_KEY, txUrl } from "../config";
-import { agentName, ckb, ms, short, timeUntil } from "../lib/format";
+import { agentName, ckb, clock, ms, short, timeUntil } from "../lib/format";
 import type { StoredKey } from "../lib/ownerKey";
 import { Dot, Hash, StateBox } from "./ui";
 
@@ -11,6 +11,57 @@ const errText = (e: unknown) =>
   e instanceof HttpError ? `${e.message}${e.code ? ` (${e.code})` : ""}${e.retryAfterS ? ` · retry in ${e.retryAfterS} s` : ""}` : e instanceof Error ? e.message : String(e);
 
 const STATUS_TONE: Record<string, string> = { active: "ok", opening: "held", closing: "held", revoked: "refund", none: "neutral" };
+
+const RESTORE_REASON: Record<string, string> = {
+  browser_revoke: "a visitor revoked their budget",
+  owner_revoke: "the operator revoked the last budget",
+  expired: "a visitor's 15-minute budget ended",
+  handover: "a newer budget took over",
+  closed: "the last budget channel closed",
+  no_budget: "no budget was open",
+  open_failed: "the last open failed",
+  restart: "the server restarted",
+};
+
+export const isRestoring = (b: Budget | null | undefined) => !!b?.restore && (b.restore.state === "restoring" || b.restore.state === "waiting_funds");
+
+/** The automatic operator-budget restore: shown while it runs, and for 3 minutes after it is ready. */
+export function RestoreNote({ budget, compact = false }: { budget: Budget | null; compact?: boolean }) {
+  const r = budget?.restore;
+  if (!budget || !r) return null;
+  const restoring = isRestoring(budget);
+  const recentReady = r.state === "ready" && r.readyAt && Date.now() - Date.parse(r.readyAt) < 3 * 60_000;
+  const failed = r.state === "failed";
+  if (!restoring && !recentReady && !failed) return null;
+  const zero = budget.status !== "active" || (budget.spendableCkb ?? 0) <= 0;
+  const reason = r.reason ? RESTORE_REASON[r.reason] ?? r.reason.replace(/_/g, " ") : null;
+  return (
+    <div className={`restore-note ${restoring ? "is-restoring" : failed ? "is-failed" : "is-ready"} ${compact ? "is-compact" : ""}`} role="status">
+      <p className="restore-line">
+        {restoring ? <span className="spinner" aria-hidden="true" /> : <Dot tone={failed ? "bad" : "ok"} />}
+        <span>{restoring ? r.message ?? "Restoring Ava's budget…" : failed ? "Restoring Ava's budget failed" : r.message ?? "Ava's budget is ready again."}</span>
+      </p>
+      {!compact && reason && restoring && <p className="muted restore-sub">Because {reason}, the server is opening a new {r.amountCkb ? `${ckb(r.amountCkb, 0)} CKB ` : ""}operator budget.</p>}
+      {r.state === "waiting_funds" && <p className="muted restore-sub">The operator wallet was low: a faucet claim went out and it retries every 30 s.</p>}
+      {failed && (
+        <p className="muted restore-sub">
+          {r.error ?? "The open failed."}
+          {r.nextAttemptAt ? ` Next try at ${clock(r.nextAttemptAt)}.` : ""}
+        </p>
+      )}
+      <p className="restore-sub">
+        {r.fundingTx ? (
+          <>
+            Funding tx <Hash value={r.fundingTx} head={8} tail={6} href={txUrl(r.fundingTx)} />
+          </>
+        ) : restoring ? (
+          <span className="muted">Funding tx comes first, then ChannelReady (about 60–90 s).</span>
+        ) : null}
+      </p>
+      {restoring && zero && !compact && <p className="restore-zero">Ava has 0 CKB to spend until it is ready. You can still chat; she will say she can't pay yet.</p>}
+    </div>
+  );
+}
 
 export function BudgetCard({ budget, state, error }: { budget: Budget | null; state: State | null; error: string | null }) {
   if (!budget) {
@@ -32,9 +83,10 @@ export function BudgetCard({ budget, state, error }: { budget: Budget | null; st
         <h2 className="panel-title" id="budget-title">
           Budget
         </h2>
-        <span className={`badge tone-${STATUS_TONE[budget.status] ?? "neutral"}`}>{budget.status}</span>
+        {isRestoring(budget) ? <span className="badge tone-held">restoring</span> : <span className={`badge tone-${STATUS_TONE[budget.status] ?? "neutral"}`}>{budget.status}</span>}
       </div>
       <div className="panel-body budget-body">
+        <RestoreNote budget={budget} />
         <div className="budget-big">
           <span className="kicker">Spendable</span>
           <span className="budget-amt">
@@ -339,14 +391,28 @@ interface Prepared {
   txHash: string;
   unsignedTxCcc: unknown;
   prepareMs: number;
+  budgetMinutes?: number;
+  budgetNote?: string;
+}
+
+interface Submitted {
+  fundingTx: string;
+  fundingTxUrl: string | null;
+  submitMs: number;
+  openedAt?: string;
+  expiresAt?: string;
+  budgetMinutes?: number;
+  note?: string;
 }
 
 type StepState = "todo" | "doing" | "done" | "error";
 
 const FLOW_KEY = "xorv.walletFlow";
+/** the channel this browser funded; survives a reload so the stepper can be redrawn from GET /api/budget/:channelId */
+const CHANNEL_KEY = "xorv.walletChannel";
 interface Flow {
   prep: Prepared | null;
-  submitted: { fundingTx: string; fundingTxUrl: string | null; submitMs: number } | null;
+  submitted: Submitted | null;
   readyAt: string | null;
   revoke: { channelId: string; result: RevokeResult | null; at: string } | null;
 }
@@ -360,6 +426,17 @@ function loadFlow(): Flow {
 }
 
 const JOB_PROMPT = "Get me the key facts from https://en.wikipedia.org/wiki/Lightning_Network, verified. Use the cheapest provider that passes.";
+
+const REVOKE_REASON: Record<string, string> = {
+  browser_revoke: "Revoked with your key",
+  expired: "The 15-minute budget ran out: the server closed it to your key",
+  owner_revoke: "The operator revoked it",
+  handover: "A newer budget took over; it closed to your key",
+  closed: "The channel closed",
+};
+
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.max(0, s % 60)).padStart(2, "0")}`;
+const hhmm = (iso: string) => clock(iso).replace(/:\d\d UTC$/, " UTC");
 
 export function WalletFunding({
   budget,
@@ -381,6 +458,8 @@ export function WalletFunding({
   const [faucet, setFaucet] = useState<{ claimId: string | null; status: string | null } | null>(null);
   const [amount, setAmount] = useState("500");
   const [flow, setFlowState] = useState<Flow>(loadFlow);
+  const [storedChannel, setStoredChannel] = useState<string | null>(() => localStorage.getItem(CHANNEL_KEY));
+  const [facts, setFacts] = useState<BudgetFacts | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -391,6 +470,16 @@ export function WalletFunding({
       sessionStorage.setItem(FLOW_KEY, JSON.stringify(next));
       return next;
     });
+  const rememberChannel = (id: string | null) => {
+    if (id) localStorage.setItem(CHANNEL_KEY, id);
+    else localStorage.removeItem(CHANNEL_KEY);
+    setStoredChannel(id);
+  };
+  const reset = () => {
+    setFlow(() => emptyFlow);
+    rememberChannel(null);
+    setFacts(null);
+  };
 
   // Is browser funding deployed? GET /api/balance for a known address answers 200 if so, 404 if not.
   useEffect(() => {
@@ -426,20 +515,62 @@ export function WalletFunding({
     };
   }, [key, waitingForFaucet, flow.revoke]);
 
-  useEffect(() => {
-    if (!flow.prep || flow.submitted) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [flow.prep, flow.submitted]);
-
   const mine = !!key && !!budget && budget.ownerKind === "browser" && budget.closeTo === key.address;
-  const myChannel = flow.prep?.channelId ?? (mine ? budget?.channelId ?? null : null);
-  const ready = !!budget && !!myChannel && budget.channelId === myChannel && budget.status === "active";
+  // the channel this browser funded: from this tab's flow, from localStorage after a reload, or the live budget if it is ours
+  const myChannel = (flow.submitted ? flow.prep?.channelId : null) ?? storedChannel ?? (mine ? budget?.channelId ?? null : null);
 
-  // remember when the channel became ready, so "Ava paid a job from it" can be checked
+  // per-budget facts (openedAt, readyAt, expiresAt, revoke, closeTx, jobsPaid); re-read on every budget change
+  const closedForGood = !!facts?.closeTx && !!facts.closedAt;
+  useEffect(() => {
+    if (!myChannel || available !== "yes") return;
+    let stop = false;
+    const read = () =>
+      getJson<BudgetFacts>(`/api/budget/${encodeURIComponent(myChannel)}`)
+        .then((f) => !stop && setFacts(f))
+        .catch((e) => {
+          if (!stop && e instanceof HttpError && e.status === 404) {
+            setFacts(null);
+            if (!flow.prep) rememberChannel(null);
+          }
+        });
+    read();
+    const again = window.setTimeout(read, 4000); // /api/budget may trail the budget event by a beat (readyAt fills in ~5 s)
+    const id = closedForGood ? 0 : window.setInterval(read, 15000);
+    return () => {
+      stop = true;
+      window.clearTimeout(again);
+      if (id) window.clearInterval(id);
+    };
+  }, [myChannel, available, budget?.status, budget?.channelId, budget?.closeTx, budget?.readyAt, budget?.restore?.state, closedForGood]);
+
+  const live = !!budget && !!myChannel && budget.channelId === myChannel;
+  const ready = (live && budget!.status === "active") || (!!facts?.isCurrent && facts.status === "active");
+  const readyAt = facts?.readyAt ?? (live ? budget?.readyAt : null) ?? flow.readyAt;
+  const expiresAt = facts?.expiresAt ?? (live ? budget?.expiresAt : null) ?? flow.submitted?.expiresAt ?? null;
+  const fundingTx = flow.submitted?.fundingTx ?? facts?.fundingTx ?? (live ? budget?.fundingTx : null) ?? null;
+  const fundingTxUrl = flow.submitted?.fundingTxUrl ?? facts?.fundingTxUrl ?? null;
+
+  // remember when the channel became ready in this tab, as a fallback while readyAt is still null (~5 s)
   useEffect(() => {
     if (ready && !flow.readyAt) setFlow((f) => ({ ...f, readyAt: new Date().toISOString() }));
   }, [ready, flow.readyAt]);
+
+  const revokedByFacts = !!facts && (!!facts.revokedAt || !!facts.closeTx || facts.status === "closing" || facts.status === "revoked");
+  const revokedId = flow.revoke?.channelId ?? (revokedByFacts ? facts!.channelId : null) ?? (mine && (budget?.status === "closing" || budget?.status === "revoked") ? budget?.channelId ?? null : null);
+  const closeTx =
+    flow.revoke?.result?.closeTx ??
+    facts?.closeTx ??
+    (revokedId ? budget?.history?.find((h) => h.channelId === revokedId)?.closeTx ?? (budget?.channelId === revokedId ? budget?.closeTx : null) ?? null : null);
+  const closeTxUrl = closeTx ? flow.revoke?.result?.closeTxUrl ?? facts?.closeTxUrl ?? budget?.history?.find((h) => h.closeTx === closeTx)?.closeTxUrl ?? txUrl(closeTx) : null;
+  const revokeReason = facts?.revokeReason ?? (flow.revoke ? "browser_revoke" : null);
+
+  // tick once a second while a deadline is on screen
+  const ticking = (!!flow.prep && !flow.submitted) || (!!expiresAt && !revokedId);
+  useEffect(() => {
+    if (!ticking) return;
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [ticking]);
 
   async function step(label: string, fn: () => Promise<void>) {
     setBusy(label);
@@ -473,17 +604,32 @@ export function WalletFunding({
     );
   }
 
+  const minutes = flow.prep?.budgetMinutes ?? flow.submitted?.budgetMinutes ?? budget?.browserBudgetMinutes ?? 15;
   const prep = flow.prep;
-  const submitted = flow.submitted;
-  const expiresIn = prep ? Math.max(0, Math.round((Date.parse(prep.expiresAt) - now) / 1000)) : 0;
-  const paidJob = flow.readyAt
-    ? payments.find((p) => p.from === "ava" && (p.kind === "held" || p.kind === "settled" || p.kind === "paid" || p.kind === "keysend") && Date.parse(p.at) > Date.parse(flow.readyAt!))
+  const submitted = !!fundingTx && !!myChannel;
+  const signExpiresIn = prep && !flow.submitted ? Math.max(0, Math.round((Date.parse(prep.expiresAt) - now) / 1000)) : 0;
+  const expiresIn = expiresAt ? Math.max(0, Math.round((Date.parse(expiresAt) - now) / 1000)) : null;
+
+  // "Ava pays a job from it": the server's per-budget count first, then this tab's live feed
+  const jp = facts?.jobsPaid && facts.jobsPaid.count > 0 ? facts.jobsPaid : null;
+  const sinceReady = readyAt ?? flow.readyAt;
+  const livePaid = sinceReady
+    ? payments.find((p) => p.from === "ava" && (p.kind === "held" || p.kind === "settled" || p.kind === "paid" || p.kind === "keysend") && Date.parse(p.at) > Date.parse(sinceReady))
     : null;
-  const revokedId = flow.revoke?.channelId ?? (mine && (budget?.status === "closing" || budget?.status === "revoked") ? budget?.channelId ?? null : null);
-  const closeTx =
-    flow.revoke?.result?.closeTx ??
-    (revokedId ? budget?.history?.find((h) => h.channelId === revokedId)?.closeTx ?? (budget?.channelId === revokedId ? budget?.closeTx : null) ?? null : null);
-  const closeTxUrl = closeTx ? flow.revoke?.result?.closeTxUrl ?? budget?.history?.find((h) => h.closeTx === closeTx)?.closeTxUrl ?? txUrl(closeTx) : null;
+  const paid = jp
+    ? { kind: jp.lastKind ?? "settled", hash: jp.lastPaymentHash, count: jp.count, totalCkb: jp.totalCkb, to: null as string | null, latencyMs: null as number | null, jobId: payments.find((p) => p.paymentHash === jp.lastPaymentHash && p.jobId)?.jobId ?? null }
+    : livePaid
+      ? { kind: livePaid.kind, hash: livePaid.paymentHash, count: 1, totalCkb: livePaid.amountCkb, to: livePaid.to, latencyMs: livePaid.latencyMs, jobId: livePaid.jobId ?? null }
+      : null;
+  const kindLabel = (k: string) => (k === "settled" ? "Settled" : k === "held" ? "Held" : k === "keysend" ? "Keysend" : "Paid");
+
+  const expiryLine =
+    expiresAt && !revokedId ? (
+      <span className="wallet-expiry">
+        Returns to your key at <span className="mono">{hhmm(expiresAt)}</span>
+        {expiresIn != null && <span className="mono num"> · {expiresIn > 0 ? `in ${mmss(expiresIn)}` : "now"}</span>}
+      </span>
+    ) : null;
 
   const steps: { title: string; state: StepState; body: ReactNode }[] = [
     {
@@ -512,12 +658,12 @@ export function WalletFunding({
     },
     {
       title: "Get testnet CKB",
-      state: !key ? "todo" : (balance ?? 0) >= need || submitted || mine ? "done" : faucet ? "doing" : "todo",
+      state: !key ? "todo" : (balance ?? 0) >= need || submitted ? "done" : faucet ? "doing" : "todo",
       body: key ? (
         <div className="wstep-detail">
           <span>
             Balance <span className="num money">{balance != null ? ckb(balance, 2) : "…"} CKB</span>
-            {!submitted && !mine && <span className="muted"> · needs {ckb(need, 0)}</span>}
+            {!submitted && <span className="muted"> · needs {ckb(need, 0)}</span>}
           </span>
           {waitingForFaucet && (
             <span className="muted">
@@ -525,7 +671,7 @@ export function WalletFunding({
               {faucet?.status ?? "sent"}. Testnet CKB usually lands in 1–3 minutes.
             </span>
           )}
-          {(balance ?? 0) < need && !submitted && !mine && (
+          {(balance ?? 0) < need && !submitted && (
             <button
               className="btn btn-ghost btn-sm"
               type="button"
@@ -545,28 +691,33 @@ export function WalletFunding({
     },
     {
       title: "Ava's node prepares the funding tx",
-      state: prep || mine ? "done" : busy === "prepare" ? "doing" : "todo",
+      state: prep || submitted ? "done" : busy === "prepare" ? "doing" : "todo",
       body:
-        key && (balance ?? 0) >= need && !prep && !mine ? (
-          <form
-            className="owner-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void step("prepare", async () => {
-                const r = await postJson<Prepared>("/api/budget/external/prepare", { ownerLock: key.lock, amountCkb: Number(amount) });
-                setFlow(() => ({ ...emptyFlow, prep: r }));
-              });
-            }}
-          >
-            <label className="field">
-              Amount (CKB)
-              <input className="input num" type="number" min={500} max={1000} step={10} value={amount} onChange={(e) => setAmount(e.target.value)} />
-            </label>
-            <button className="btn btn-ghost btn-sm owner-inline-btn" type="submit" disabled={!!busy || budget?.status === "opening" || !!budget?.pendingExternal}>
-              {busy === "prepare" ? "Preparing…" : "Prepare"}
-            </button>
-          </form>
-        ) : prep ? (
+        key && (balance ?? 0) >= need && !prep && !submitted ? (
+          <div className="wstep-detail">
+            <span className="muted">
+              A visitor's budget lasts {minutes} minutes. Then the server closes it and the rest returns to this key; revoke sooner any time.
+            </span>
+            <form
+              className="owner-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void step("prepare", async () => {
+                  const r = await postJson<Prepared>("/api/budget/external/prepare", { ownerLock: key.lock, amountCkb: Number(amount) });
+                  setFlow(() => ({ ...emptyFlow, prep: r }));
+                });
+              }}
+            >
+              <label className="field">
+                Amount (CKB)
+                <input className="input num" type="number" min={500} max={1000} step={10} value={amount} onChange={(e) => setAmount(e.target.value)} />
+              </label>
+              <button className="btn btn-ghost btn-sm owner-inline-btn" type="submit" disabled={!!busy || budget?.status === "opening" || !!budget?.pendingExternal}>
+                {busy === "prepare" ? "Preparing…" : "Prepare"}
+              </button>
+            </form>
+          </div>
+        ) : prep && !flow.submitted ? (
           <div className="wstep-detail">
             <span>
               Channel <span className="mono">{short(prep.channelId, 8, 6)}</span> · {ckb(prep.amountCkb, 0)} CKB · built in {ms(prep.prepareMs)}
@@ -574,32 +725,42 @@ export function WalletFunding({
             <span>
               Tx <Hash value={prep.txHash} head={10} tail={6} />
             </span>
-            {!submitted && <span className="muted">{expiresIn > 0 ? `Sign within ${expiresIn} s (fnn drops unsigned funding at 300 s).` : "Expired. Prepare again."}</span>}
-            {!submitted && expiresIn === 0 && (
-              <button className="link-btn" type="button" onClick={() => setFlow(() => emptyFlow)}>
+            <span className="wallet-note">{prep.budgetNote ?? `This budget lasts ${minutes} minutes after you sign; then the rest returns to this key.`}</span>
+            <span className="muted">{signExpiresIn > 0 ? `Sign within ${signExpiresIn} s (fnn drops unsigned funding at 300 s).` : "Expired. Prepare again."}</span>
+            {signExpiresIn === 0 && (
+              <button className="link-btn" type="button" onClick={reset}>
                 Start over
               </button>
             )}
+          </div>
+        ) : submitted ? (
+          <div className="wstep-detail">
+            <span>
+              Channel <span className="mono">{short(myChannel, 8, 6)}</span>
+              {(prep?.amountCkb ?? facts?.fundingAmountCkb) != null && <> · {ckb(prep?.amountCkb ?? facts?.fundingAmountCkb ?? null, 0)} CKB</>}
+              {prep && <> · built in {ms(prep.prepareMs)}</>}
+            </span>
           </div>
         ) : null,
     },
     {
       title: "Sign here, submit",
-      state: submitted || mine ? "done" : busy === "sign" ? "doing" : "todo",
+      state: submitted ? "done" : busy === "sign" ? "doing" : "todo",
       body:
-        prep && !submitted ? (
+        prep && !flow.submitted && !submitted ? (
           <button
             className="btn btn-primary btn-sm"
             type="button"
-            disabled={!!busy || expiresIn === 0}
+            disabled={!!busy || signExpiresIn === 0}
             onClick={() =>
               void step("sign", async () => {
                 const m = await import("../lib/ownerKey");
                 const signed = await m.signFunding(key!, prep.unsignedTxCcc, prep.txHash);
-                const r = await postJson<{ fundingTx: string; fundingTxUrl: string | null; submitMs: number }>("/api/budget/external/submit", {
+                const r = await postJson<Submitted>("/api/budget/external/submit", {
                   channelId: prep.channelId,
                   signedTx: { witnesses: signed.witnesses },
                 });
+                rememberChannel(prep.channelId);
                 setFlow((f) => ({ ...f, submitted: r }));
                 onChange();
               })
@@ -610,55 +771,70 @@ export function WalletFunding({
         ) : submitted ? (
           <div className="wstep-detail">
             <span>
-              Funding tx <Hash value={submitted.fundingTx} head={10} tail={6} href={submitted.fundingTxUrl ?? txUrl(submitted.fundingTx)} />
+              Funding tx <Hash value={fundingTx!} head={10} tail={6} href={fundingTxUrl ?? txUrl(fundingTx!)} />
             </span>
-            <span className="muted">Submitted in {ms(submitted.submitMs)}. Same hash as prepared: only the witness changed.</span>
-          </div>
-        ) : mine && budget?.fundingTx ? (
-          <div className="wstep-detail">
-            <span>
-              Funding tx <Hash value={budget.fundingTx} head={10} tail={6} href={budget.fundingTxUrl ?? txUrl(budget.fundingTx)} />
-            </span>
+            {flow.submitted ? (
+              <span className="muted">Submitted in {ms(flow.submitted.submitMs)}. Same hash as prepared: only the witness changed.</span>
+            ) : facts?.openedAt ? (
+              <span className="muted">Submitted {clock(facts.openedAt)}.</span>
+            ) : null}
           </div>
         ) : null,
     },
     {
       title: "Channel ready: Ava's new budget",
-      state: ready || revokedId ? "done" : submitted ? "doing" : "todo",
+      state: ready || readyAt || revokedId ? "done" : submitted ? "doing" : "todo",
       body: ready ? (
         <div className="wstep-detail">
           <span>
-            Ava spends from your channel: <span className="money num">{ckb(budget?.spendableCkb ?? null, 2)} CKB</span> spendable.
+            Ava spends from your channel:{" "}
+            <span className="money num">{ckb((live ? budget?.spendableCkb : facts?.spendableCkb) ?? null, 2)} CKB</span> spendable
+            {readyAt && <span className="muted"> · ready {clock(readyAt)}</span>}
           </span>
+          {expiryLine}
+        </div>
+      ) : readyAt ? (
+        <div className="wstep-detail">
+          <span className="muted">Ready {clock(readyAt)}.</span>
         </div>
       ) : submitted && !revokedId ? (
         <div className="wstep-detail">
           <span className="muted">Waiting for ChannelReady on bottle (about 60 s). A budget event switches Ava over.</span>
+          {expiryLine}
         </div>
       ) : null,
     },
     {
       title: "Ava pays a job from it",
-      state: paidJob ? "done" : "todo",
-      body: paidJob ? (
+      state: paid ? "done" : "todo",
+      body: paid ? (
         <div className="wstep-detail">
           <span>
-            {paidJob.kind === "settled" ? "Settled" : paidJob.kind === "held" ? "Held" : "Paid"} <span className="money num">{ckb(paidJob.amountCkb)} CKB</span> to {agentName(paidJob.to)} in {ms(paidJob.latencyMs)}
+            {paid.count > 1 ? `${paid.count} payments · ` : ""}
+            {kindLabel(paid.kind)} <span className="money num">{ckb(paid.totalCkb)} CKB</span>
+            {paid.to ? ` to ${agentName(paid.to)}` : ""}
+            {paid.latencyMs != null ? ` in ${ms(paid.latencyMs)}` : ""}
           </span>
-          <span>
-            {paidJob.jobId ? (
-              <Link to={`/jobs/${paidJob.jobId}`} className="hash-link mono">
-                {short(paidJob.paymentHash, 8, 4)}
-              </Link>
-            ) : (
-              <span className="mono">{short(paidJob.paymentHash, 8, 4)}</span>
-            )}
-          </span>
+          {paid.hash && (
+            <span>
+              {paid.jobId ? (
+                <Link to={`/jobs/${paid.jobId}`} className="hash-link mono">
+                  {short(paid.hash, 8, 4)}
+                </Link>
+              ) : (
+                <Hash value={paid.hash} head={8} tail={4} />
+              )}
+            </span>
+          )}
         </div>
       ) : ready ? (
         <button className="btn btn-ghost btn-sm" type="button" onClick={() => onAsk(JOB_PROMPT)}>
           Ask Ava for a verified job
         </button>
+      ) : revokedId ? (
+        <div className="wstep-detail">
+          <span className="muted">No payments from this budget.</span>
+        </div>
       ) : null,
     },
     {
@@ -666,6 +842,12 @@ export function WalletFunding({
       state: closeTx ? "done" : revokedId ? "doing" : "todo",
       body: revokedId ? (
         <div className="wstep-detail">
+          {revokeReason && (
+            <span>
+              {REVOKE_REASON[revokeReason] ?? revokeReason}
+              {facts?.revokedAt ? <span className="muted"> · {clock(facts.revokedAt)}</span> : null}
+            </span>
+          )}
           {flow.revoke?.result?.leftoverCkb != null && (
             <span>
               Leftover <span className="money num">{ckb(flow.revoke.result.leftoverCkb)} CKB</span>
@@ -675,6 +857,7 @@ export function WalletFunding({
           {closeTx ? (
             <span>
               Close tx <Hash value={closeTx} head={10} tail={6} href={closeTxUrl} />
+              {facts?.closedAt && <span className="muted"> · closed {clock(facts.closedAt)}</span>}
             </span>
           ) : (
             <span className="closing">
@@ -683,31 +866,34 @@ export function WalletFunding({
           )}
         </div>
       ) : ready ? (
-        <button
-          className="btn btn-danger btn-sm"
-          type="button"
-          disabled={!!busy}
-          onClick={() =>
-            void step("revoke", async () => {
-              const m = await import("../lib/ownerKey");
-              const channelId = budget!.channelId!;
-              const proof = await m.revokeProof(key!, channelId);
-              // show "Closing…" while the server stops Ava's token and asks the hub to co-sign
-              setFlow((f) => ({ ...f, revoke: { channelId, result: null, at: new Date().toISOString() } }));
-              try {
-                const r = await postJson<RevokeResult>("/api/budget/revoke", { channelId, proof });
-                setFlow((f) => ({ ...f, revoke: { channelId, result: r, at: f.revoke?.at ?? new Date().toISOString() } }));
-              } catch (e) {
-                setFlow((f) => ({ ...f, revoke: null }));
-                throw e;
-              } finally {
-                onChange();
-              }
-            })
-          }
-        >
-          {busy === "revoke" ? "Signing the revoke…" : "Revoke with my key"}
-        </button>
+        <div className="wstep-detail">
+          <button
+            className="btn btn-danger btn-sm"
+            type="button"
+            disabled={!!busy}
+            onClick={() =>
+              void step("revoke", async () => {
+                const m = await import("../lib/ownerKey");
+                const channelId = myChannel!;
+                const proof = await m.revokeProof(key!, channelId);
+                // show "Closing…" while the server stops Ava's token and asks the hub to co-sign
+                setFlow((f) => ({ ...f, revoke: { channelId, result: null, at: new Date().toISOString() } }));
+                try {
+                  const r = await postJson<RevokeResult>("/api/budget/revoke", { channelId, proof });
+                  setFlow((f) => ({ ...f, revoke: { channelId, result: r, at: f.revoke?.at ?? new Date().toISOString() } }));
+                } catch (e) {
+                  setFlow((f) => ({ ...f, revoke: null }));
+                  throw e;
+                } finally {
+                  onChange();
+                }
+              })
+            }
+          >
+            {busy === "revoke" ? "Signing the revoke…" : "Revoke with my key"}
+          </button>
+          {expiresAt && <span className="muted">Or wait: it returns by itself at {hhmm(expiresAt)}.</span>}
+        </div>
       ) : null,
     },
   ];
@@ -718,11 +904,19 @@ export function WalletFunding({
         <h2 className="panel-title" id="wallet-title">
           Fund from your wallet
         </h2>
-        <span className="badge tone-money">testnet</span>
+        {expiresIn != null && !revokedId && submitted ? (
+          <span className="badge tone-held mono" title={`Returns to your key at ${clock(expiresAt)}`}>
+            {mmss(expiresIn)} left
+          </span>
+        ) : (
+          <span className="badge tone-money">testnet</span>
+        )}
       </div>
       <div className="panel-body">
-        <p className="muted wallet-lede">Fund Ava's budget from a key that exists only in this browser. Revoke with a signature; the rest comes back to this key's address.</p>
-        {budget?.pendingExternal && !prep && (
+        <p className="muted wallet-lede">
+          Fund Ava's budget from a key that exists only in this browser for {minutes} minutes. Revoke with a signature; the rest comes back to this key's address.
+        </p>
+        {budget?.pendingExternal && !prep && !submitted && (
           <p className="muted wallet-lede">Another owner is signing a funding tx right now; prepare opens again within 5 minutes.</p>
         )}
         <ol className="wsteps">
@@ -741,8 +935,8 @@ export function WalletFunding({
             </li>
           ))}
         </ol>
-        {(closeTx || (flow.prep && !flow.submitted && expiresIn === 0)) && (
-          <button className="link-btn" type="button" onClick={() => setFlow(() => emptyFlow)}>
+        {(closeTx || (prep && !flow.submitted && signExpiresIn === 0)) && (
+          <button className="link-btn" type="button" onClick={reset}>
             Fund another budget
           </button>
         )}

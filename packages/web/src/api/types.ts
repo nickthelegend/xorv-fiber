@@ -36,18 +36,55 @@ export interface NodeInfo {
   channels: Channel[];
 }
 
-export interface BudgetHistory {
+export interface JobsPaid {
+  count: number;
+  totalCkb: number;
+  lastPaymentHash: string | null;
+  lastKind: string | null;
+  lastAt: string | null;
+}
+
+export type RevokeReason = "owner_revoke" | "browser_revoke" | "expired" | "handover" | "closed" | null;
+
+/** Everything a reloaded UI needs to redraw one budget (Budget.history[] and GET /api/budget/:channelId). */
+export interface BudgetFacts {
   channelId: string;
   status: string;
-  ownerKind?: string;
-  closeTo?: string;
+  isCurrent?: boolean;
   fundedBy?: string;
+  ownerKind?: string;
+  openedReason?: string | null;
+  closeTo?: string;
+  fundingAmountCkb?: number | null;
   fundingTx: string | null;
   fundingTxUrl?: string | null;
+  openedAt: string | null;
+  readyAt?: string | null;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  revokeReason?: RevokeReason | string;
   closeTx: string | null;
   closeTxUrl?: string | null;
-  openedAt: string | null;
   closedAt: string | null;
+  jobsPaid?: JobsPaid;
+  /** only from GET /api/budget/:channelId */
+  spendableCkb?: number | null;
+  restore?: Restore;
+}
+export type BudgetHistory = BudgetFacts;
+
+export interface Restore {
+  state: "idle" | "restoring" | "ready" | "waiting_funds" | "failed" | "off" | string;
+  message: string | null;
+  reason: string | null;
+  channelId: string | null;
+  fundingTx: string | null;
+  amountCkb?: number;
+  startedAt?: string | null;
+  readyAt: string | null;
+  error?: string | null;
+  nextAttemptAt?: string | null;
+  enabled?: boolean;
 }
 
 export interface Budget {
@@ -68,6 +105,16 @@ export interface Budget {
   ownerKind?: "browser" | "server" | null;
   pendingExternal?: { channelId: string; ownerAddress: string; amountCkb: number; expiresAt: string } | null;
   avaToken?: { enabled?: boolean; active: boolean; expiresAt: string | null; revokedAt?: string | null };
+  openedReason?: string | null;
+  openedAt?: string | null;
+  readyAt?: string | null;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  revokeReason?: RevokeReason | string;
+  closedAt?: string | null;
+  jobsPaid?: JobsPaid;
+  browserBudgetMinutes?: number;
+  restore?: Restore;
   history?: BudgetHistory[];
 }
 

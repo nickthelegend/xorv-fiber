@@ -1036,3 +1036,60 @@ a.ledger-item:hover {
   color: var(--held-fg);
   font-size: 12.5px;
 }
+/* restore note (budget card, switchboard, composer) */
+.restore-note {
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-size: 13.5px;
+}
+.restore-note.is-restoring {
+  border-color: color-mix(in srgb, var(--live) 45%, transparent);
+}
+.restore-note.is-failed {
+  border-color: color-mix(in srgb, var(--bad-fg) 45%, transparent);
+}
+.restore-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  color: var(--fg);
+}
+.restore-sub {
+  font-size: 12.5px;
+}
+.restore-sub:empty {
+  display: none;
+}
+.restore-zero {
+  font-size: 12.5px;
+  color: var(--held-fg);
+}
+.budget-body > .restore-note {
+  margin-bottom: 14px;
+}
+.board-last .restore-note {
+  margin-top: 10px;
+}
+.composer-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--live) 40%, transparent);
+  background: var(--surface-2);
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.wallet-expiry {
+  color: var(--held-fg);
+}
+.wallet-note {
+  color: var(--fg);
+}

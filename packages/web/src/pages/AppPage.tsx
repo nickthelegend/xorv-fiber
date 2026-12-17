@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { Link } from "react-router-dom";
 import { HttpError, postSse } from "../api/client";
 import type { Job, PaymentEvent, State } from "../api/types";
-import { BudgetCard, OwnerControls, WalletFunding } from "../components/BudgetPanel";
+import { BudgetCard, OwnerControls, WalletFunding, RestoreNote, isRestoring } from "../components/BudgetPanel";
 import { Markdown } from "../components/chat/Markdown";
 import { ToolCard, type ToolPart } from "../components/chat/ToolCard";
 import { Wordmark } from "../components/Mark";
@@ -313,7 +313,8 @@ export default function AppPage() {
         <div className="thread-head-right">
           {budget && (
             <span className="head-chip" title="Ava's spendable channel balance">
-              <span className="money num">{budget.spendableCkb != null ? ckb(budget.spendableCkb, 2) : "—"}</span> CKB {budget.status === "active" ? "to spend" : budget.status}
+              <span className="money num">{budget.spendableCkb != null ? ckb(budget.spendableCkb, 2) : "—"}</span> CKB{" "}
+              {isRestoring(budget) && budget.status !== "active" ? "· restoring…" : budget.status === "active" ? "to spend" : budget.status}
             </span>
           )}
           <div className="view-tabs" role="tablist" aria-label="View">
@@ -353,6 +354,12 @@ export default function AppPage() {
         </div>
 
         <form className="composer" onSubmit={onSubmit}>
+          {isRestoring(budget) && (budget?.status !== "active" || (budget?.spendableCkb ?? 0) <= 0) && (
+            <p className="composer-note" role="status">
+              <span className="spinner" aria-hidden="true" />
+              <span>Restoring Ava's budget: she has 0 CKB to spend for about a minute. You can still ask; she can't pay anyone yet.</span>
+            </p>
+          )}
           <div className="composer-box">
             <label htmlFor="composer-input" className="sr-only">
               Message {BUYER_NAME}
@@ -409,6 +416,7 @@ export default function AppPage() {
           </div>
           <div className="board-last">
             {pulse ? <PaymentLine p={pulse} /> : <p className="muted">{live.seeded ? "No payments yet." : "Loading payments…"}</p>}
+            <RestoreNote budget={budget} compact />
           </div>
         </section>
 
