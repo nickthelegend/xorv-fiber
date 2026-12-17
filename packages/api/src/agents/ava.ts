@@ -19,7 +19,7 @@ import {
   type Service,
 } from "../flows/jobs.js";
 import { buyResult } from "../flows/buy.js";
-import { getSubscription, passOnSubscription, startSubscription, stopSubscription, takeOverSubscription } from "../flows/subscriptions.js";
+import { getSubscription, listSubscriptions, passOnSubscription, startSubscription, stopSubscription, takeOverSubscription } from "../flows/subscriptions.js";
 import { askForCredits, giveCredits, kaiWallet, listRequests, returnCredits } from "../flows/credits.js";
 import { onPayment, type PaymentEvent } from "../flows/payments.js";
 import { listProviders } from "../providersView.js";
@@ -53,7 +53,7 @@ Your credits:
 How you buy (same as any buyer):
 - Job (pay on verified result): get_quote, then open_job. open_job locks the price in a hold invoice: the money is held in flight, not paid. Then check_job to get the result, verify_result to run the verifier, then EITHER release_payment (only if the verifier passed) OR withhold_payment (if it failed: the provider cancels and the money comes back to you).
 - To translate a web page: first hire an extract job on the page (Scout or Hazy), then hire Lexi to translate the verified facts.
-- A watch Maya passed on to Ben: its updates are Ben's now. take_over_subscription makes you pay per update from your credits; stop_subscription stops it.
+- A watch Maya passed on to Ben: its updates are Ben's now. my_credits lists the running ones. take_over_subscription (no id needed) makes you pay per update from your credits; stop_subscription stops it.
 
 Rules:
 - Be thrifty: when several providers offer the same service, quote them and hire the cheapest one first. If its work fails verification, withhold the payment and hire the next one.
@@ -132,7 +132,11 @@ const KAI_TOOLS: ToolDef[] = [
     description: `Ask Maya for credits: your node issues a Fiber invoice for amountCkb (1–${CONFIG.giftCapCkb}) that shows up in Maya's feed. Only when Ben asks.`,
     input_schema: { type: "object", properties: { amountCkb: { type: "number" }, note: { type: "string", description: "what the credits are for, in a few words" } }, required: ["amountCkb"], additionalProperties: false },
   },
-  { name: "take_over_subscription", description: "Start paying, from your credits, for a page watch Maya passed on to Ben.", input_schema: { type: "object", properties: { subscriptionId: { type: "string" } }, additionalProperties: false } },
+  {
+    name: "take_over_subscription",
+    description: "Start paying, from your credits, for a page watch Maya passed on to Ben. subscriptionId is optional: without it you take over the newest running watch passed on to Ben (my_credits lists them).",
+    input_schema: { type: "object", properties: { subscriptionId: { type: "string" } }, additionalProperties: false },
+  },
   { name: "stop_subscription", description: "Stop a page watch that was passed on to Ben.", input_schema: { type: "object", properties: { subscriptionId: { type: "string" } }, required: ["subscriptionId"], additionalProperties: false } },
   { name: "return_credits", description: "Send credits back to Maya (a keysend to Ava's node). Omit amountCkb to return everything that is left.", input_schema: { type: "object", properties: { amountCkb: { type: "number" } }, additionalProperties: false } },
 ];
@@ -227,7 +231,19 @@ async function runTool(agent: BuyerId, name: string, input: Record<string, unkno
       return passOnSubscription(input);
     case "my_credits": {
       const w = await kaiWallet();
-      return { spendableCkb: w.spendableCkb, canReceiveCkb: w.canReceiveCkb, inFlightCkb: w.inFlightCkb, perJobCapCkb: w.perJobCapCkb, channelState: w.channelState, channelOpenedBy: CONFIG.kaiPeer, owner: OWNER_OF.kai };
+      const watches = listSubscriptions(30)
+        .filter((x) => x.recipient === "kai" && x.status === "running")
+        .map((x) => ({ subscriptionId: x.subscriptionId, url: x.url, payer: x.payer, updates: x.updates, maxUpdates: x.maxUpdates, priceCkb: x.priceCkb }));
+      return {
+        spendableCkb: w.spendableCkb,
+        canReceiveCkb: w.canReceiveCkb,
+        inFlightCkb: w.inFlightCkb,
+        perJobCapCkb: w.perJobCapCkb,
+        channelState: w.channelState,
+        channelOpenedBy: CONFIG.kaiPeer,
+        owner: OWNER_OF.kai,
+        watchesPassedToBen: watches,
+      };
     }
     case "ask_for_credits":
       return askForCredits(input);

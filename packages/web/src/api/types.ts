@@ -1,6 +1,7 @@
 // Shapes from docs/API.md (xorv-api HTTP contract).
 
-export type AgentId = "ava" | "scout" | "lexi" | "hazy" | "bottle" | string;
+export type AgentId = "ava" | "kai" | "scout" | "lexi" | "hazy" | "bottle" | string;
+export type BuyerId = "ava" | "kai";
 
 export interface Channel {
   channelId: string;
@@ -147,7 +148,7 @@ export interface State {
 }
 
 export type PaymentKind = "invoice" | "held" | "settled" | "cancelled" | "paid" | "keysend" | "failed";
-export type Flow = "job" | "buy" | "subscription";
+export type Flow = "job" | "buy" | "subscription" | "gift" | "return";
 
 export interface RouteHop {
   node: AgentId;
@@ -171,6 +172,7 @@ export interface PaymentEvent {
   jobId: string | null;
   subscriptionId: string | null;
   itemId: string | null;
+  requestId?: string | null;
   status?: string;
   error: string | null;
   at: string;
@@ -217,6 +219,7 @@ export interface TranslateResult {
 export interface Job {
   id: string;
   sessionId: string | null;
+  buyer?: BuyerId;
   provider: AgentId;
   service: string;
   input: Record<string, unknown>;
@@ -281,6 +284,72 @@ export interface Subscription {
   lastUpdate: Record<string, unknown> | null;
   error: string | null;
   createdAt: string;
+  payer?: BuyerId;
+  recipient?: BuyerId;
+  payerOwner?: string;
+  recipientOwner?: string;
+  passedAt?: string | null;
+  takenOverAt?: string | null;
+  ticks?: Tick[];
+}
+
+/** One paid update of a page watch: who paid it and who received it. */
+export interface Tick {
+  tick: number;
+  payer: BuyerId;
+  recipient: BuyerId;
+  paymentHash: string;
+  ms: number;
+  feeCkb: number;
+  at: string;
+}
+
+/** Kai asks Maya for credits: a Fiber invoice issued by Kai's node. */
+export interface CreditRequest {
+  requestId: string;
+  askedBy: BuyerId;
+  kind: "asked" | "offered";
+  from: "kai";
+  fromOwner: string;
+  toOwner: string;
+  amountCkb: number;
+  note: string | null;
+  invoice: string;
+  paymentHash: string;
+  expiresAt: string;
+  status: "open" | "paid" | "expired" | "failed";
+  paidAt: string | null;
+  latencyMs: number | null;
+  feeCkb: number | null;
+  error: string | null;
+  createdAt: string;
+}
+
+export interface KaiWallet {
+  agent: "kai";
+  owner: string;
+  spendableCkb: number;
+  canReceiveCkb: number;
+  inFlightCkb: number;
+  perJobCapCkb: number;
+  channel: (Channel & { openedBy: string; fundingTx: string | null; fundingTxUrl: string | null }) | null;
+  channelState: string;
+  pubkey: string;
+  address: string;
+  addressUrl: string;
+}
+
+export interface CreditsState {
+  updatedAt: string;
+  owners: Record<BuyerId, string>;
+  kai: KaiWallet | null;
+  kaiError: string | null;
+  limits: { giftCapCkb: number; kaiPerJobCapCkb: number };
+  requests: CreditRequest[];
+  gifts: PaymentEvent[];
+  returns: PaymentEvent[];
+  totals: { giftedCkb: number; gifts: number };
+  passedSubscriptions: Subscription[];
 }
 
 export interface ProofPayment {
@@ -295,8 +364,23 @@ export interface ProofPayment {
   jobId: string | null;
   subscriptionId?: string | null;
   itemId?: string | null;
+  requestId?: string | null;
+  route?: string[];
   error?: string | null;
   at: string;
+}
+
+export interface PassedOn {
+  subscriptionId: string;
+  provider: string;
+  url: string;
+  status: string;
+  priceCkb: number;
+  passedAt: string | null;
+  takenOverAt: string | null;
+  payer: BuyerId;
+  recipient: BuyerId;
+  ticks: Tick[];
 }
 
 export interface Proof {
@@ -317,6 +401,7 @@ export interface Proof {
   }[];
   onchain: { label: string; txHash: string; url: string; at?: string }[];
   payments: ProofPayment[];
+  passedOn?: PassedOn[];
   totals: {
     payments: number;
     held?: number;
@@ -325,6 +410,8 @@ export interface Proof {
     paid: number;
     keysend: number;
     failed?: number;
+    gifts?: number;
+    returns?: number;
     movedCkb: number;
     feesCkb: number;
   };

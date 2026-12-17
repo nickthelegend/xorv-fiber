@@ -188,3 +188,7 @@
   stroke-dasharray: 7 5;
   opacity: 0.6;
 }
+.switchboard .node-body.buyer.kai {
+  fill: #0d2128;
+  stroke: var(--cyan);
+}

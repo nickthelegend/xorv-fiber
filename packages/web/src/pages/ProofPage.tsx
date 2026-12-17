@@ -1,21 +1,27 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { getJson } from "../api/client";
-import type { Proof, State } from "../api/types";
+import type { Proof, ProofPayment, State } from "../api/types";
 import { SiteFooter, SiteNav } from "../components/SiteNav";
 import { Hash, KindBadge, Skeleton, StateBox } from "../components/ui";
-import { API_BASE, txUrl } from "../config";
+import { API_BASE, ownerOf, txUrl } from "../config";
 import { useJson } from "../hooks/useJson";
 import { agentName, ckb, dateTime, int, median, ms } from "../lib/format";
 
-const FILTERS: { id: string; label: string; match: (k: string) => boolean }[] = [
+const FILTERS: { id: string; label: string; match: (x: ProofPayment, passed: Set<string>) => boolean }[] = [
   { id: "all", label: "All", match: () => true },
-  { id: "settled", label: "Settled", match: (k) => k === "settled" },
-  { id: "held", label: "Held", match: (k) => k === "held" },
-  { id: "cancelled", label: "Refunded", match: (k) => k === "cancelled" },
-  { id: "paid", label: "Paid", match: (k) => k === "paid" || k === "keysend" },
-  { id: "failed", label: "Failed", match: (k) => k === "failed" },
+  { id: "settled", label: "Settled", match: (x) => x.kind === "settled" },
+  { id: "held", label: "Held", match: (x) => x.kind === "held" },
+  { id: "cancelled", label: "Refunded", match: (x) => x.kind === "cancelled" },
+  { id: "paid", label: "Paid", match: (x) => x.kind === "paid" || x.kind === "keysend" },
+  { id: "gift", label: "Gifts", match: (x) => x.flow === "gift" || x.flow === "return" },
+  { id: "passed", label: "Passed on", match: (x, passed) => !!x.subscriptionId && passed.has(x.subscriptionId) },
+  { id: "failed", label: "Failed", match: (x) => x.kind === "failed" },
 ];
+
+const routeText = (x: ProofPayment) => (x.route?.length ? x.route.map(agentName).join(" → ") : `${agentName(x.from)} → bottle → ${agentName(x.to)}`);
+const flowText = (x: ProofPayment, passed: Set<string>) =>
+  x.flow === "gift" ? "gift · Maya → Ben" : x.flow === "return" ? "return · Ben → Maya" : x.subscriptionId && passed.has(x.subscriptionId) ? "subscription · passed on" : x.flow;
 
 export default function ProofPage() {
   const proof = useJson<Proof>("/api/proof", 30000);
@@ -26,17 +32,19 @@ export default function ProofPage() {
   const navigate = useNavigate();
   const p = proof.data;
 
+  const passed = useMemo(() => new Set((p?.passedOn ?? []).map((x) => x.subscriptionId)), [p]);
+
   const rows = useMemo(() => {
     if (!p) return [];
     const f = FILTERS.find((x) => x.id === filter) ?? FILTERS[0];
-    return [...p.payments].filter((x) => f.match(x.kind)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  }, [p, filter]);
+    return [...p.payments].filter((x) => f.match(x, passed)).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  }, [p, filter, passed]);
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const f of FILTERS) c[f.id] = p ? p.payments.filter((x) => f.match(x.kind)).length : 0;
+    for (const f of FILTERS) c[f.id] = p ? p.payments.filter((x) => f.match(x, passed)).length : 0;
     return c;
-  }, [p]);
+  }, [p, passed]);
 
   const download = async () => {
     setDownloading(true);
@@ -134,7 +142,7 @@ export default function ProofPage() {
                   <h2 className="panel-title" id="pay-title">
                     Payments
                   </h2>
-                  <span className="muted small">Fiber, off-chain · routed via bottle</span>
+                  <span className="muted small">Fiber, off-chain · each route as the payer's node built it</span>
                 </div>
                 <div className="tabs proof-tabs" role="tablist" aria-label="Filter payments">
                   {FILTERS.map((f) => (
@@ -190,11 +198,11 @@ export default function ProofPage() {
                                   {x.flow} · <span className="mono">{x.jobId}</span>
                                 </Link>
                               ) : (
-                                x.flow
+                                flowText(x, passed)
                               )}
                             </td>
                             <td data-label="Route" className="c-route">
-                              {agentName(x.from)} → bottle → {agentName(x.to)}
+                              {routeText(x)}
                             </td>
                             <td data-label="Hash" className="c-hash">
                               <Hash value={x.paymentHash} head={8} tail={6} />
@@ -213,6 +221,59 @@ export default function ProofPage() {
                   </div>
                 )}
               </section>
+
+              {(p?.passedOn?.length ?? 0) > 0 && (
+                <section className="panel proof-section" aria-labelledby="passed-title">
+                  <div className="panel-head">
+                    <h2 className="panel-title" id="passed-title">
+                      Passed on: who paid each update
+                    </h2>
+                    <span className="muted small">Maya's watches given to Ben · each update is its own Fiber payment</span>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="table rtable pay-table">
+                      <thead>
+                        <tr>
+                          <th>Watch</th>
+                          <th>Update</th>
+                          <th>Paid by</th>
+                          <th>Received by</th>
+                          <th>Payment hash</th>
+                          <th className="right">Latency</th>
+                          <th>Time (UTC)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {p!.passedOn!.slice(0, 8).flatMap((w) =>
+                          [...w.ticks].reverse().map((t) => (
+                            <tr key={`${w.subscriptionId}-${t.tick}`}>
+                              <td data-label="Watch" className="mono">
+                                {w.subscriptionId}
+                              </td>
+                              <td data-label="Update" className="mono">
+                                #{t.tick}
+                              </td>
+                              <td data-label="Paid by">
+                                <span className={`badge tone-${t.payer === "kai" ? "refund" : "neutral"}`}>
+                                  {ownerOf(t.payer)} · {agentName(t.payer)}
+                                </span>
+                              </td>
+                              <td data-label="Received by">{ownerOf(t.recipient)}</td>
+                              <td data-label="Hash">
+                                <Hash value={t.paymentHash} head={8} tail={6} />
+                              </td>
+                              <td className="right mono" data-label="Latency">
+                                {ms(t.ms)}
+                              </td>
+                              <td data-label="Time">{dateTime(t.at)}</td>
+                            </tr>
+                          )),
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              )}
 
               <section className="panel proof-section" aria-labelledby="chain-title">
                 <div className="panel-head">
@@ -285,7 +346,7 @@ export default function ProofPage() {
                       </thead>
                       <tbody>
                         {p.channels.map((c) => (
-                          <tr key={c.channelId}>
+                          <tr key={`${c.node}-${c.channelId}`}>
                             <td data-label="Agent">
                               {agentName(c.node)} ↔ {c.peer}
                             </td>

@@ -4,7 +4,8 @@ import { agentName, ckb } from "../lib/format";
 import { useReducedMotion } from "../hooks/useReducedMotion";
 
 /**
- * The Xorv switchboard: owner → Ava → bottle (public Fiber hub) → Scout / Lexi / Hazy.
+ * The Xorv switchboard: owner → Ava → bottle (public Fiber hub) → Scout / Lexi / Hazy, and Kai (Ben's agent),
+ * whose only channel was opened to him by Scout.
  * Lines are the real channels; a payment pulses along its route (payer first).
  * Motion: only the pulse and the status dots, both off under prefers-reduced-motion.
  */
@@ -18,7 +19,35 @@ const POS = {
   scout: { x: 560, y: 78 },
   lexi: { x: 560, y: 200 },
   hazy: { x: 560, y: 322 },
+  kai: { x: 206, y: 78 },
 } as const;
+/** Kai ↔ Scout arcs over the top so it never merges with bottle's leg into Scout */
+const KAI_CTRL = { x: 400, y: 14 };
+const kaiLeg = `M ${POS.kai.x + 30} ${POS.kai.y - 4} Q ${KAI_CTRL.x} ${KAI_CTRL.y} ${POS.scout.x - 19} ${POS.scout.y - 16}`;
+
+type Hop = keyof typeof POS;
+const isHop = (x: string): x is Hop => x in POS && x !== "owner";
+
+/** A pulse path through real hops (node centres; the node bodies are drawn on top). null if a hop isn't drawn. */
+function hopsPath(hops: string[]): string | null {
+  if (hops.length < 2 || !hops.every(isHop)) return null;
+  const h = hops as Hop[];
+  let d = `M ${POS[h[0]].x} ${POS[h[0]].y}`;
+  for (let i = 1; i < h.length; i++) {
+    const a = POS[h[i - 1]];
+    const b = POS[h[i]];
+    const pair = [h[i - 1], h[i]].sort().join("-");
+    if (pair === "kai-scout") d += ` Q ${KAI_CTRL.x} ${KAI_CTRL.y} ${b.x} ${b.y}`;
+    else if (h[i - 1] === "bottle" || h[i] === "bottle") {
+      if (a.y === b.y) d += ` L ${b.x} ${b.y}`;
+      else {
+        const mid = (a.x + b.x) / 2;
+        d += ` C ${mid} ${a.y}, ${mid} ${b.y}, ${b.x} ${b.y}`;
+      }
+    } else d += ` L ${b.x} ${b.y}`;
+  }
+  return d;
+}
 type ProviderId = "scout" | "lexi" | "hazy";
 const PROVIDERS: ProviderId[] = ["scout", "lexi", "hazy"];
 const R = { ava: 30, provider: 25, hub: 30 };
@@ -61,9 +90,13 @@ export interface SwitchboardProps {
   showOwner?: boolean;
   /** draw only this provider's leg (job detail) */
   only?: ProviderId;
+  /** draw Kai (Ben's agent) and his channel to Scout when the API reports his node */
+  showKai?: boolean;
+  /** Kai's credits from the freshest source (the credits feed), instead of the cached state snapshot */
+  kaiCreditsCkb?: number | null;
 }
 
-export function Switchboard({ state, pulse, loop = false, compact = false, title, showOwner = true, only }: SwitchboardProps) {
+export function Switchboard({ state, pulse, loop = false, compact = false, title, showOwner = true, only, showKai = true, kaiCreditsCkb }: SwitchboardProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const reduced = useReducedMotion();
   const motionRef = useRef<SVGAnimateMotionElement | null>(null);
@@ -75,11 +108,22 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
     return m;
   }, [state]);
 
-  const target = pulse && isProvider(pulse.to) ? pulse.to : pulse && isProvider(pulse.from) ? pulse.from : null;
-  const reverse = pulse?.kind === "cancelled" || pulse?.kind === "failed";
   const solo = !!only;
-  const path = target ? routePath(target, reverse, solo) : null;
+  const hasKai = showKai && !solo && nodes.has("kai");
+  const reverse = pulse?.kind === "cancelled" || pulse?.kind === "failed";
+  // a payment that touches Kai follows its real hops (Kai → Scout → bottle → …, or Ava → bottle → Scout → Kai)
+  const kaiHops = hasKai && pulse && (pulse.from === "kai" || pulse.to === "kai") ? (pulse.route?.length ? pulse.route.map((h) => h.node) : null) : null;
+  const kaiPath = kaiHops ? hopsPath(reverse ? [...kaiHops].reverse() : kaiHops) : null;
+  const target = kaiPath
+    ? (pulse!.to as string)
+    : pulse && isProvider(pulse.to)
+      ? pulse.to
+      : pulse && isProvider(pulse.from)
+        ? pulse.from
+        : null;
+  const path = kaiPath ?? (target && isProvider(target) ? routePath(target, reverse, solo) : null);
   const providers = only ? [only] : PROVIDERS;
+  const onKaiRoute = !!kaiHops;
 
   useEffect(() => {
     if (!path || reduced) return;
@@ -110,6 +154,8 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
     return n.channels.filter((c) => c.state === "ChannelReady").reduce((s, c) => s + (c.remoteCkb || 0), 0);
   };
 
+  const kaiNode = nodes.get("kai");
+  const kaiCkb = kaiCreditsCkb != null ? kaiCreditsCkb : kaiNode ? kaiNode.channels.filter((c) => c.state === "ChannelReady").reduce((s, c) => s + (c.localCkb || 0), 0) : null;
   const avaSub = opening
     ? "restoring…"
     : budget?.status === "active" && budget.spendableCkb != null
@@ -129,7 +175,7 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
         title ??
         (pulse
           ? `Switchboard. Last payment: ${pulse.kind} ${ckb(pulse.amountCkb)} CKB from ${label(pulse.from)} via bottle to ${label(pulse.to)}.`
-          : "Switchboard: owner, Ava, the public hub bottle and the provider agents Scout, Lexi and Hazy.")
+          : `Switchboard: owner, Ava, the public hub bottle and the provider agents Scout, Lexi and Hazy${hasKai ? ", and Kai, whose channel Scout opened" : ""}.`)
       }
     >
       <defs>
@@ -162,7 +208,7 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
       )}
 
       {/* Ava ↔ bottle: Ava's budget channel */}
-      <g className={`leg ${target ? "is-active" : ""} ${opening ? "is-opening" : ""}`}>
+      <g className={`leg ${target && (!kaiHops || kaiHops.includes("ava")) ? "is-active" : ""} ${opening ? "is-opening" : ""}`}>
         <path d={avaLeg} className="leg-line" stroke={`url(#beam-${uid})`} />
         {!compact && (
           <text x={(POS.ava.x + POS.bottle.x) / 2 - 3} y={POS.ava.y + 20} className="leg-label leg-label-sm" textAnchor="middle">
@@ -177,6 +223,18 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
           <path d={providerLeg(p, solo)} className="leg-line" stroke={`url(#beam-${uid})`} />
         </g>
       ))}
+
+      {/* Kai ↔ Scout: the channel Scout opened to Kai (Kai's credits are his side of it) */}
+      {hasKai && (
+        <g className={`leg ${onKaiRoute ? "is-active" : ""}`}>
+          <path d={kaiLeg} className="leg-line" stroke={`url(#beam-${uid})`} />
+          {!compact && (
+            <text x={KAI_CTRL.x - 6} y={POS.kai.y - 28} className="leg-label leg-label-sm" textAnchor="middle">
+              Scout's channel to Kai
+            </text>
+          )}
+        </g>
+      )}
 
       {/* the active route, drawn brighter on top */}
       {target && path && <path d={path} className="route-hi" stroke={`url(#beam-${uid})`} />}
@@ -213,6 +271,23 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
           {compact ? avaSub : `${avaSub}${budget?.status === "active" ? " spendable" : ""}`}
         </text>
       </g>
+
+      {hasKai && (
+        <g className={`node node-ava node-kai ${online("kai") === false ? "is-off" : ""} ${target === "kai" ? `is-target ${kindClass}` : ""}`}>
+          {target === "kai" && <circle cx={POS.kai.x} cy={POS.kai.y} r={R.ava + 7} className="target-ring" />}
+          <circle cx={POS.kai.x} cy={POS.kai.y} r={R.ava} className="node-body buyer kai" />
+          <text x={POS.kai.x} y={POS.kai.y + 6} className="node-letter" textAnchor="middle">
+            K
+          </text>
+          <StatusDot x={POS.kai.x + 22} y={POS.kai.y - 22} on={online("kai")} />
+          <text x={POS.kai.x} y={POS.kai.y + 50} className="node-name" textAnchor="middle">
+            Kai
+          </text>
+          <text x={POS.kai.x} y={POS.kai.y + 66} className="node-sub" textAnchor="middle">
+            {kaiCkb != null ? `${ckb(kaiCkb, 2)} CKB${compact ? "" : " credits"}` : "…"}
+          </text>
+        </g>
+      )}
 
       <g className="node node-hub">
         <circle cx={POS.bottle.x} cy={POS.bottle.y} r={R.hub + 6} className="hub-ring" />
@@ -259,8 +334,8 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
           {reduced ? (
             <circle
               r="6"
-              cx={reverse ? POS.ava.x + R.ava + 2 : posOf(target!, solo).x - R.provider - 2}
-              cy={reverse ? POS.ava.y : posOf(target!, solo).y}
+              cx={kaiPath ? endOf(kaiHops!, reverse).x : reverse ? POS.ava.x + R.ava + 2 : posOf(target as ProviderId, solo).x - R.provider - 2}
+              cy={kaiPath ? endOf(kaiHops!, reverse).y : reverse ? POS.ava.y : posOf(target as ProviderId, solo).y}
               fill="#fff"
               className="pulse-dot"
             />
@@ -280,6 +355,12 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
       )}
     </svg>
   );
+}
+
+/** Where a reduced-motion pulse rests: the payment's last hop (its first, for a refund). */
+function endOf(hops: string[], reverse: boolean): { x: number; y: number } {
+  const id = reverse ? hops[0] : hops[hops.length - 1];
+  return isHop(id) ? POS[id] : POS.bottle;
 }
 
 function StatusDot({ x, y, on }: { x: number; y: number; on: boolean | undefined }) {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { HttpError, postSse } from "../api/client";
-import type { Job, PaymentEvent, State } from "../api/types";
+import type { CreditsState, Job, PaymentEvent, State } from "../api/types";
 import { BudgetCard, OwnerControls, WalletFunding, RestoreNote, isRestoring } from "../components/BudgetPanel";
 import { Markdown } from "../components/chat/Markdown";
 import { ToolCard, type ToolPart } from "../components/chat/ToolCard";
@@ -9,8 +9,9 @@ import { Wordmark } from "../components/Mark";
 import { LedgerItem, PaymentLine } from "../components/PaymentRow";
 import { NetworkPill } from "../components/SiteNav";
 import { Switchboard } from "../components/Switchboard";
+import { GiftsFromMaya, KaiCreditsCard, KaiJobs, PassItOnPanel, PersonaSwitch, RequestsSent } from "../components/PassItOn";
 import { JobBadge, StateBox } from "../components/ui";
-import { BUYER_NAME, PRODUCT_NAME, SESSION_KEY } from "../config";
+import { PERSONAS, PRODUCT_NAME, SESSION_KEY, type Persona } from "../config";
 import { pushPayment, useLive } from "../hooks/live";
 import { useJson } from "../hooks/useJson";
 import { useNow } from "../hooks/useReducedMotion";
@@ -28,7 +29,9 @@ type Item =
 
 const TRANSCRIPT_KEY = "xorv.chatTranscript";
 
-const PROMPTS: { kicker: string; label: string; text: string }[] = [
+type Prompt = { kicker: string; label: string; text: string };
+
+const PROMPTS: Prompt[] = [
   {
     kicker: "Hold invoice",
     label: "Key facts from a page, verified",
@@ -49,13 +52,46 @@ const PROMPTS: { kicker: string; label: string; text: string }[] = [
     label: "What can you buy for me?",
     text: "What can you buy for me, and what is my budget?",
   },
+  {
+    kicker: "Pass it on",
+    label: "Give Ben 40 CKB",
+    text: "Give Ben 40 CKB of credits.",
+  },
+  {
+    kicker: "Pass it on",
+    label: "Hand my page watch to Ben",
+    text: "Watch https://github.com/nervosnetwork/fiber/releases every 30 seconds for 6 updates, then give the watch to Ben. I'll keep paying.",
+  },
+];
+
+const KAI_PROMPTS: Prompt[] = [
+  {
+    kicker: "Hold invoice",
+    label: "Fiber docs in Hindi, verified",
+    text: "Translate the key facts from https://en.wikipedia.org/wiki/Lightning_Network into Hindi. Use the cheapest providers that pass.",
+  },
+  {
+    kicker: "Ask a friend",
+    label: "Ask Maya for 40 CKB",
+    text: "Ask Maya for 40 CKB.",
+  },
+  {
+    kicker: "Credits",
+    label: "How much can you spend?",
+    text: "How many credits do you have, and who gave them?",
+  },
+  {
+    kicker: "Passed on",
+    label: "Take over Maya's watch",
+    text: "I'll take it from here: pay for the page watch Maya passed on to me.",
+  },
 ];
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-function loadTranscript(): Item[] {
+function loadTranscript(key: string): Item[] {
   try {
-    const raw = sessionStorage.getItem(TRANSCRIPT_KEY);
+    const raw = sessionStorage.getItem(key);
     if (!raw) return [];
     const items = JSON.parse(raw) as Item[];
     // a reload mid-stream leaves a turn open; close it honestly
@@ -65,13 +101,34 @@ function loadTranscript(): Item[] {
   }
 }
 
+/** /app is Maya's screen (Ava); /app?as=ben is Ben's (Kai). Each keeps its own chat in this tab. */
 export default function AppPage() {
+  const [params] = useSearchParams();
+  const persona: Persona = params.get("as") === "ben" ? "ben" : "maya";
+  return <AppView key={persona} persona={persona} />;
+}
+
+/** The newer of the pushed credits snapshot and the polled one. */
+function newest(a: CreditsState | null, b: CreditsState | null): CreditsState | null {
+  if (!a) return b;
+  if (!b) return a;
+  return Date.parse(a.updatedAt) >= Date.parse(b.updatedAt) ? a : b;
+}
+
+function AppView({ persona }: { persona: Persona }) {
+  const P = PERSONAS[persona];
+  const agent = P.agent;
+  const isBen = persona === "ben";
+  const BUYER_NAME = P.agentName;
+  const transcriptKey = isBen ? `${TRANSCRIPT_KEY}.ben` : TRANSCRIPT_KEY;
+  const sessionKey = isBen ? `${SESSION_KEY}.ben` : SESSION_KEY;
   const state = useJson<State>("/api/state", 15000);
-  const jobs = useJson<{ jobs: Job[] }>("/api/jobs?limit=12", 30000);
+  const jobs = useJson<{ jobs: Job[] }>(`/api/jobs?limit=12&buyer=${agent}`, 30000);
+  const creditsPoll = useJson<CreditsState>("/api/credits", 20000);
   const live = useLive();
   const now = useNow(10000);
-  const [items, setItems] = useState<Item[]>(loadTranscript);
-  const [sessionId, setSessionId] = useState<string | null>(() => sessionStorage.getItem(SESSION_KEY));
+  const [items, setItems] = useState<Item[]>(() => loadTranscript(transcriptKey));
+  const [sessionId, setSessionId] = useState<string | null>(() => sessionStorage.getItem(sessionKey));
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [view, setView] = useState<"chat" | "live">("chat");
@@ -81,12 +138,13 @@ export default function AppPage() {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
-    sessionStorage.setItem(TRANSCRIPT_KEY, JSON.stringify(items.slice(-60)));
-  }, [items]);
+    sessionStorage.setItem(transcriptKey, JSON.stringify(items.slice(-60)));
+  }, [items, transcriptKey]);
 
   // keep the switchboard, budget and job list in step with the live feed
   const refreshState = state.refresh;
   const refreshJobs = jobs.refresh;
+  const refreshCredits = creditsPoll.refresh;
   useEffect(() => {
     if (!live.budget) return;
     refreshState();
@@ -99,9 +157,10 @@ export default function AppPage() {
     const t = window.setTimeout(() => {
       refreshState();
       refreshJobs();
+      refreshCredits();
     }, 1200);
     return () => window.clearTimeout(t);
-  }, [live.lastPulse, refreshState, refreshJobs]);
+  }, [live.lastPulse, refreshState, refreshJobs, refreshCredits]);
 
   useEffect(() => {
     const el = threadRef.current;
@@ -132,14 +191,14 @@ export default function AppPage() {
       try {
         await postSse(
           "/api/chat",
-          sessionId ? { message, sessionId } : { message },
+          sessionId ? { message, sessionId, agent } : { message, agent },
           ({ event, data }) => {
             const d = (data ?? {}) as Record<string, unknown>;
             switch (event) {
               case "session":
                 if (typeof d.sessionId === "string") {
                   setSessionId(d.sessionId);
-                  sessionStorage.setItem(SESSION_KEY, d.sessionId);
+                  sessionStorage.setItem(sessionKey, d.sessionId);
                 }
                 break;
               case "text":
@@ -179,7 +238,7 @@ export default function AppPage() {
                 patchAva(avaId, (it) => ({ ...it, done: true, usage: (d.usage as { inputTokens: number; outputTokens: number }) ?? null }));
                 if (typeof d.sessionId === "string") {
                   setSessionId(d.sessionId);
-                  sessionStorage.setItem(SESSION_KEY, d.sessionId);
+                  sessionStorage.setItem(sessionKey, d.sessionId);
                 }
                 break;
             }
@@ -189,7 +248,7 @@ export default function AppPage() {
       } catch (e) {
         const aborted = ctl.signal.aborted;
         const msg = aborted
-          ? "Stopped. Anything Ava already paid for is on the ledger."
+          ? `Stopped. Anything ${BUYER_NAME} already paid for is on the ledger.`
           : e instanceof HttpError && e.status === 429
             ? `Rate limited: ${e.message}${e.retryAfterS ? ` Try again in ${e.retryAfterS} s.` : ""}`
             : e instanceof Error
@@ -202,9 +261,10 @@ export default function AppPage() {
         abortRef.current = null;
         refreshState();
         refreshJobs();
+        refreshCredits();
       }
     },
-    [streaming, sessionId, patchAva, refreshState, refreshJobs],
+    [streaming, sessionId, patchAva, refreshState, refreshJobs, refreshCredits, agent, sessionKey, BUYER_NAME],
   );
 
   const onSubmit = (e: FormEvent) => {
@@ -228,16 +288,22 @@ export default function AppPage() {
     if (streaming) abortRef.current?.abort();
     setItems([]);
     setSessionId(null);
-    sessionStorage.removeItem(SESSION_KEY);
-    sessionStorage.removeItem(TRANSCRIPT_KEY);
+    sessionStorage.removeItem(sessionKey);
+    sessionStorage.removeItem(transcriptKey);
     setView("chat");
     window.setTimeout(() => taRef.current?.focus(), 0);
   };
 
   const pulse = useMemo(() => live.lastPulse ?? live.payments.find((p) => p.kind !== "invoice") ?? null, [live.lastPulse, live.payments]);
   const budget = state.data?.budget ?? null;
-  const ledger = live.payments.filter((p) => p.kind !== "invoice").slice(0, 8);
+  const ledger = live.payments.filter((p) => p.kind !== "invoice" && (!isBen || p.from === "kai" || p.to === "kai")).slice(0, 8);
   const recentJobs = jobs.data?.jobs ?? null;
+  const credits = newest(live.credits, creditsPoll.data);
+  const kaiCkb = credits?.kai?.spendableCkb ?? null;
+  const ask = (t: string) => {
+    setView("chat");
+    void send(t);
+  };
 
   return (
     <div className="app theme-stage">
@@ -246,6 +312,7 @@ export default function AppPage() {
           <Link to="/" className="brand-link" aria-label={`${PRODUCT_NAME} home`}>
             <Wordmark size={24} />
           </Link>
+          <PersonaSwitch persona={persona} className="persona-rail" />
           <button type="button" className="btn btn-ghost btn-sm rail-new" onClick={newChat}>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
               <path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
@@ -271,7 +338,7 @@ export default function AppPage() {
               <p className="rail-empty">Loading…</p>
             )
           ) : recentJobs.length === 0 ? (
-            <p className="rail-empty">No jobs yet. Ask Ava for one.</p>
+            <p className="rail-empty">No jobs yet. Ask {BUYER_NAME} for one.</p>
           ) : (
             recentJobs.map((j) => {
               const lj = live.jobs[j.id] ?? j;
@@ -302,16 +369,22 @@ export default function AppPage() {
           <Wordmark size={22} />
         </Link>
         <div className="thread-who">
-          <span className="ava-dot" aria-hidden="true">
-            A
+          <span className={`ava-dot ${agent}`} aria-hidden="true">
+            {P.letter}
           </span>
           <div>
             <p className="thread-name">{BUYER_NAME}</p>
-            <p className="thread-sub mono">claude-haiku-5-5 · buyer agent</p>
+            <p className="thread-sub mono">claude-haiku-5-5 · works for {P.owner}</p>
           </div>
         </div>
+        <PersonaSwitch persona={persona} className="persona-head" />
         <div className="thread-head-right">
-          {budget && (
+          {isBen && (
+            <span className="head-chip" title="Kai's spendable channel balance, read from his node">
+              <span className="money num">{kaiCkb != null ? ckb(kaiCkb, 2) : "—"}</span> CKB credits
+            </span>
+          )}
+          {!isBen && budget && (
             <span className="head-chip" title="Ava's spendable channel balance">
               <span className="money num">{budget.spendableCkb != null ? ckb(budget.spendableCkb, 2) : "—"}</span> CKB{" "}
               {isRestoring(budget) && budget.status !== "active" ? "· restoring…" : budget.status === "active" ? "to spend" : budget.status}
@@ -338,7 +411,7 @@ export default function AppPage() {
         <div className="thread" ref={threadRef} onScroll={onScroll}>
           <div className="thread-inner" aria-live="polite" aria-busy={streaming}>
             {items.length === 0 ? (
-              <EmptyThread onPick={(t) => void send(t)} disabled={streaming} />
+              <EmptyThread persona={persona} onPick={(t) => void send(t)} disabled={streaming} />
             ) : (
               items.map((it) =>
                 it.type === "user" ? (
@@ -346,7 +419,7 @@ export default function AppPage() {
                     <p>{it.text}</p>
                   </div>
                 ) : (
-                  <AvaTurn key={it.id} item={it} />
+                  <AvaTurn key={it.id} item={it} name={BUYER_NAME} letter={P.letter} agent={agent} />
                 ),
               )
             )}
@@ -354,7 +427,7 @@ export default function AppPage() {
         </div>
 
         <form className="composer" onSubmit={onSubmit}>
-          {isRestoring(budget) && (budget?.status !== "active" || (budget?.spendableCkb ?? 0) <= 0) && (
+          {!isBen && isRestoring(budget) && (budget?.status !== "active" || (budget?.spendableCkb ?? 0) <= 0) && (
             <p className="composer-note" role="status">
               <span className="spinner" aria-hidden="true" />
               <span>Restoring Ava's budget: she has 0 CKB to spend for about a minute. You can still ask; she can't pay anyone yet.</span>
@@ -411,7 +484,7 @@ export default function AppPage() {
                 {state.error}
               </StateBox>
             ) : (
-              <Switchboard state={state.data} pulse={pulse} compact />
+              <Switchboard state={state.data} pulse={pulse} compact kaiCreditsCkb={kaiCkb} />
             )}
           </div>
           <div className="board-last">
@@ -420,18 +493,21 @@ export default function AppPage() {
           </div>
         </section>
 
-        <BudgetCard budget={budget} state={state.data} error={state.error} />
-        <OwnerControls state={state.data} onChange={refreshState} />
-        <WalletFunding
-          budget={budget}
-          probeAddress={state.data?.owner.address ?? null}
-          payments={live.payments}
-          onChange={refreshState}
-          onAsk={(t) => {
-            setView("chat");
-            void send(t);
-          }}
-        />
+        {isBen ? (
+          <>
+            <KaiCreditsCard credits={credits} error={creditsPoll.error} />
+            <GiftsFromMaya credits={credits} />
+            <RequestsSent credits={credits} />
+            <KaiJobs jobs={recentJobs} live={live.jobs} now={now} />
+          </>
+        ) : (
+          <>
+            <PassItOnPanel credits={credits} error={creditsPoll.error} onSend={ask} busy={streaming} />
+            <BudgetCard budget={budget} state={state.data} error={state.error} />
+            <OwnerControls state={state.data} onChange={refreshState} />
+            <WalletFunding budget={budget} probeAddress={state.data?.owner.address ?? null} payments={live.payments} onChange={refreshState} onAsk={ask} />
+          </>
+        )}
 
         <section className="panel side-panel" aria-labelledby="ledger-title">
           <div className="panel-head">
@@ -457,19 +533,23 @@ export default function AppPage() {
   );
 }
 
-function EmptyThread({ onPick, disabled }: { onPick: (t: string) => void; disabled: boolean }) {
+function EmptyThread({ persona, onPick, disabled }: { persona: Persona; onPick: (t: string) => void; disabled: boolean }) {
+  const P = PERSONAS[persona];
+  const ben = persona === "ben";
   return (
     <div className="empty-thread">
-      <div className="empty-orb" aria-hidden="true">
-        <span>A</span>
+      <div className={`empty-orb ${P.agent}`} aria-hidden="true">
+        <span>{P.letter}</span>
       </div>
-      <h1>What should {BUYER_NAME} get done?</h1>
+      <h1>What should {P.agentName} get done?</h1>
       <p className="muted">
-        She hires Scout, Lexi or Hazy and pays them over Fiber. Every job's money is held until a verifier passes the work.
+        {ben
+          ? "Kai works for Ben. He pays from his own Fiber channel, and it only holds what someone sends him."
+          : "She hires Scout, Lexi or Hazy and pays them over Fiber. Every job's money is held until a verifier passes the work."}
       </p>
       <div className="prompt-grid">
-        {PROMPTS.map((p) => (
-          <button key={p.kicker} type="button" className="prompt-card" onClick={() => onPick(p.text)} disabled={disabled}>
+        {(ben ? KAI_PROMPTS : PROMPTS).map((p) => (
+          <button key={p.label} type="button" className="prompt-card" onClick={() => onPick(p.text)} disabled={disabled}>
             <span className="kicker">{p.kicker}</span>
             <span className="prompt-label">{p.label}</span>
           </button>
@@ -479,11 +559,12 @@ function EmptyThread({ onPick, disabled }: { onPick: (t: string) => void; disabl
   );
 }
 
-function AvaTurn({ item }: { item: Extract<Item, { type: "ava" }> }) {
+function AvaTurn({ item, name, letter, agent }: { item: Extract<Item, { type: "ava" }>; name: string; letter: string; agent: string }) {
+  const BUYER_NAME = name;
   return (
     <div className="msg-ava">
-      <span className="msg-avatar" aria-hidden="true">
-        A
+      <span className={`msg-avatar ${agent}`} aria-hidden="true">
+        {letter}
       </span>
       <div className="msg-body">
         {item.parts.length === 0 && !item.done && (

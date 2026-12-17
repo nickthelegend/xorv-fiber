@@ -33,7 +33,16 @@ const META: Record<string, { verb: string; group: string }> = {
   start_subscription: { verb: "Subscribe", group: "pay" },
   stop_subscription: { verb: "Stop subscription", group: "look" },
   budget: { verb: "Read the budget", group: "look" },
+  list_credit_requests: { verb: "Read Ben's requests", group: "look" },
+  give_credits: { verb: "Give credits · Kai", group: "pay" },
+  pass_on_subscription: { verb: "Pass the watch on · Ben", group: "hire" },
+  my_credits: { verb: "Read my credits", group: "look" },
+  ask_for_credits: { verb: "Ask Maya for credits", group: "hire" },
+  take_over_subscription: { verb: "Take over the watch", group: "pay" },
+  return_credits: { verb: "Return credits · Maya", group: "refund" },
 };
+
+const who = (b: unknown) => (b === "kai" ? "Ben (Kai)" : b === "ava" ? "Maya (Ava)" : "—");
 
 function title(p: ToolPart): string {
   const m = META[p.name];
@@ -309,6 +318,100 @@ function ToolBody({ part }: { part: ToolPart }) {
           <Row k="Caps">
             {ckb(num(r.perJobCapCkb), 0)} CKB per job · {ckb(num(r.spentTodayCkb), 2)} of {ckb(num(r.dailyCapCkb), 0)} CKB today
           </Row>
+        </div>
+      );
+    case "my_credits":
+      return (
+        <div className="tool-body">
+          <Row k="Spendable">
+            <span className="money num">{ckb(num(r.spendableCkb), 3)} CKB</span> <span className="muted">· {str(r.channelState)}</span>
+          </Row>
+          <Row k="Can receive">
+            {ckb(num(r.canReceiveCkb), 0)} CKB · channel opened by {agentName(str(r.channelOpenedBy))}
+          </Row>
+          <Row k="Per job cap">{ckb(num(r.perJobCapCkb), 0)} CKB</Row>
+        </div>
+      );
+    case "ask_for_credits":
+      return (
+        <div className="tool-body">
+          <Row k="Asked">
+            <span className="money num">{ckb(num(r.amountCkb))} CKB</span> <span className="muted">from {str(r.toOwner) ?? "Maya"}</span>
+          </Row>
+          {str(r.note) && <Row k="For">{str(r.note)}</Row>}
+          <Row k="Invoice">
+            <Hash value={str(r.invoice)} head={14} tail={8} />
+          </Row>
+          <Row k="Hash">
+            <Hash value={str(r.paymentHash)} />
+            {num(r.invoiceMs) != null && <span className="muted"> · issued in {ms(num(r.invoiceMs))}</span>}
+          </Row>
+        </div>
+      );
+    case "list_credit_requests": {
+      const list = Array.isArray(r.requests) ? (r.requests as Obj[]) : [];
+      const open = list.filter((x) => x.status === "open");
+      return (
+        <div className="tool-body">
+          <Row k="Open">
+            {open.length === 0
+              ? "none"
+              : open.map((x) => (
+                  <span key={String(x.requestId)} className="tool-line">
+                    <span className="money num">{ckb(num(x.amountCkb))} CKB</span>
+                    {str(x.note) ? <span className="muted"> · {str(x.note)}</span> : null}
+                  </span>
+                ))}
+          </Row>
+          <Row k="All">{list.length} requests</Row>
+        </div>
+      );
+    }
+    case "give_credits":
+      return (
+        <div className="tool-body">
+          <Row k="Gift">
+            <span className="money num">{ckb(num(r.amountCkb))} CKB</span> <span className="muted">· {str(r.status)}</span>
+          </Row>
+          <Row k="Route">{str(r.route)}</Row>
+          <Row k="Paid in">
+            {ms(num(r.ms))} · fee {ckb(num(r.feeCkb))} CKB
+          </Row>
+          <Row k="Balances">
+            Kai {ckb(num(r.kaiCreditsCkb), 2)} CKB · Ava {ckb(num(r.avaSpendableCkb), 2)} CKB
+          </Row>
+          <Row k="Hash">
+            <Hash value={str(r.paymentHash)} />
+          </Row>
+        </div>
+      );
+    case "return_credits":
+      return (
+        <div className="tool-body">
+          <Row k="Returned">
+            <span className="money num">{ckb(num(r.returnedCkb))} CKB</span> <span className="muted">to Maya</span>
+          </Row>
+          <Row k="Route">{str(r.route)}</Row>
+          <Row k="Paid in">
+            {ms(num(r.ms))} · fee {ckb(num(r.feeCkb))} CKB
+          </Row>
+          <Row k="Hash">
+            <Hash value={str(r.paymentHash)} />
+          </Row>
+        </div>
+      );
+    case "pass_on_subscription":
+    case "take_over_subscription":
+      return (
+        <div className="tool-body">
+          <Row k="Watch">
+            <span className="mono">{str(r.subscriptionId)}</span> <span className="muted">· {str(r.status)}</span>
+          </Row>
+          <Row k="Receives">{who(r.recipient)}</Row>
+          <Row k="Pays">
+            {who(r.payer)} · <span className="money num">{ckb(num(r.priceCkb))} CKB</span> per update
+          </Row>
+          {str(r.note) && <Row k="From now">{str(r.note)}</Row>}
         </div>
       );
     default:

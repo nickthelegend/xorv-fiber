@@ -5,14 +5,14 @@ import { routeOf } from "../components/PaymentRow";
 import { SiteFooter, SiteNav } from "../components/SiteNav";
 import { Switchboard } from "../components/Switchboard";
 import { Hash, JobBadge, KindBadge, StateBox } from "../components/ui";
-import { BUYER_NAME } from "../config";
+import { ownerOf } from "../config";
 import { useLive } from "../hooks/live";
 import { useJson } from "../hooks/useJson";
 import { agentName, ckb, clock, dateTime, ms } from "../lib/format";
 
 const STEP_LABEL: Record<string, string> = {
-  invoice_created: "Hold invoice created on Ava's hash",
-  payment_sent: "Ava paid the invoice",
+  invoice_created: "Hold invoice created on {buyer}'s hash",
+  payment_sent: "{buyer} paid the invoice",
   held: "Held in flight",
   work_started: "Provider started the work",
   delivered: "Result delivered",
@@ -20,8 +20,8 @@ const STEP_LABEL: Record<string, string> = {
   verified: "Verifier checked the result",
   passed: "Verification passed",
   failed_verification: "Verification failed",
-  settled: "Settled: Ava released the key",
-  cancelled: "Cancelled: money back to Ava",
+  settled: "Settled: {buyer} released the key",
+  cancelled: "Cancelled: money back to {buyer}",
   error: "Error",
 };
 
@@ -84,6 +84,9 @@ export default function JobPage() {
 }
 
 function JobDetail({ j, payments, pulse, state }: { j: Job; payments: PaymentEvent[]; pulse: PaymentEvent | null; state: State | null }) {
+  const kai = j.buyer === "kai";
+  const BUYER_NAME = kai ? "Kai" : "Ava";
+  const hops = kai ? ["Kai", agentName(j.provider) === "Scout" ? null : "Scout", agentName(j.provider) === "Scout" ? null : "bottle", agentName(j.provider)].filter(Boolean).join(" → ") : `Ava → bottle → ${agentName(j.provider)}`;
   const t = j.timings ?? {};
   const fee = j.feeCkb ?? payments.find((p) => p.feeCkb)?.feeCkb ?? null;
   const route = payments.find((p) => p.route?.length);
@@ -106,14 +109,18 @@ function JobDetail({ j, payments, pulse, state }: { j: Job; payments: PaymentEve
             <span className="num">{ckb(j.priceCkb)}</span> <span className="unit">CKB</span> <JobBadge status={j.status} />
           </h1>
           <p className="job-sub">
-            {BUYER_NAME} → bottle → {agentName(j.provider)} · created {dateTime(j.createdAt)}
+            {hops} · {kai ? `for ${ownerOf("kai")}` : `for ${ownerOf("ava")}`} · created {dateTime(j.createdAt)}
           </p>
         </div>
       </header>
 
       <section className="job-stage theme-stage" aria-label="Route and timings">
         <div className="job-stage-board">
-          <Switchboard state={state} pulse={pulse} showOwner={false} only={j.provider as "scout" | "lexi" | "hazy"} title={`Route: ${BUYER_NAME} to bottle to ${agentName(j.provider)}`} />
+          {kai ? (
+            <Switchboard state={state} pulse={pulse} showOwner={false} title={`Route: ${hops.replace(/ → /g, " to ")}`} />
+          ) : (
+            <Switchboard state={state} pulse={pulse} showOwner={false} only={j.provider as "scout" | "lexi" | "hazy"} title={`Route: ${BUYER_NAME} to bottle to ${agentName(j.provider)}`} />
+          )}
         </div>
         <dl className="job-metrics">
           {metrics.map(([k, v, tone]) => (
@@ -135,7 +142,7 @@ function JobDetail({ j, payments, pulse, state }: { j: Job; payments: PaymentEve
               <span className="muted small">server time, UTC</span>
             </div>
             <div className="panel-body">
-              <Timeline steps={j.timeline ?? []} verification={verification} />
+              <Timeline steps={j.timeline ?? []} verification={verification} buyer={BUYER_NAME} />
             </div>
           </section>
 
@@ -192,16 +199,16 @@ function JobDetail({ j, payments, pulse, state }: { j: Job; payments: PaymentEve
                   {j.preimage ? (
                     <Hash value={j.preimage} head={10} tail={6} />
                   ) : j.status === "cancelled" ? (
-                    <span className="muted">Withheld by Ava, never revealed</span>
+                    <span className="muted">Withheld by {BUYER_NAME}, never revealed</span>
                   ) : (
-                    <span className="muted">Held by Ava until the verifier passes</span>
+                    <span className="muted">Held by {BUYER_NAME} until the verifier passes</span>
                   )}
                 </dd>
                 <dt>Invoice</dt>
                 <dd>{j.invoice ? <Hash value={j.invoice} head={14} tail={6} /> : "—"}</dd>
                 <dt>Route</dt>
                 <dd>
-                  {route ? routeOf(route) : `Ava → bottle → ${agentName(j.provider)}`}
+                  {route ? routeOf(route) : hops}
                   <span className="route-src"> route from topology</span>
                 </dd>
                 <dt>Provider</dt>
@@ -262,7 +269,8 @@ function JobDetail({ j, payments, pulse, state }: { j: Job; payments: PaymentEve
   );
 }
 
-function Timeline({ steps, verification }: { steps: TimelineStep[]; verification: Verification | null }) {
+function Timeline({ steps, verification, buyer = "Ava" }: { steps: TimelineStep[]; verification: Verification | null; buyer?: string }) {
+  const BUYER_NAME = buyer;
   if (!steps.length) return <StateBox kind="empty" title="No steps recorded" />;
   return (
     <ol className="timeline">
@@ -275,7 +283,7 @@ function Timeline({ steps, verification }: { steps: TimelineStep[]; verification
             <span className="tl-dot" aria-hidden="true" />
             <div className="tl-main">
               <div className="tl-top">
-                <span className="tl-label">{STEP_LABEL[s.step] ?? s.step.replace(/_/g, " ")}</span>
+                <span className="tl-label">{(STEP_LABEL[s.step] ?? s.step.replace(/_/g, " ")).replace("{buyer}", BUYER_NAME)}</span>
                 <span className="tl-time mono">
                   {clock(s.at)}
                   {s.ms != null && <span className="tl-ms"> · {ms(s.ms)}</span>}

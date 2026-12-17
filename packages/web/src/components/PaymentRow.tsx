@@ -16,13 +16,23 @@ const VERB: Record<string, string> = {
   failed: "Failed",
 };
 
+/** Gifts and returns read as what they are, not as a generic "Paid". */
+export const verbOf = (p: Pick<PaymentEvent, "kind" | "flow">) =>
+  p.flow === "gift" && p.kind === "paid"
+    ? "Gift paid"
+    : p.flow === "gift" && p.kind === "invoice"
+      ? "Credits asked"
+      : p.flow === "return" && p.kind === "keysend"
+        ? "Credits returned"
+        : (VERB[p.kind] ?? p.kind);
+
 /** One money movement inline in the chat: state, amount, route, measured ms, hash. */
 export function PaymentLine({ p }: { p: PaymentEvent }) {
   return (
     <div className={`pay-line k-${p.kind}`}>
       <KindBadge kind={p.kind} />
       <span className="pay-line-main">
-        <span className="pay-line-verb">{VERB[p.kind] ?? p.kind}</span>
+        <span className="pay-line-verb">{verbOf(p)}</span>
         <span className="money num">{ckb(p.amountCkb)} CKB</span>
         <span className="muted">{routeOf(p)}</span>
       </span>

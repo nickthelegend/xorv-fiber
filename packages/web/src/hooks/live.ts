@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { apiUrl, getJson } from "../api/client";
-import type { Budget, Job, PaymentEvent } from "../api/types";
+import type { Budget, CreditsState, Job, PaymentEvent, Subscription } from "../api/types";
 
 /**
  * One shared EventSource on /api/events for the whole tab. Seeds the payment list from
@@ -12,6 +12,9 @@ export interface LiveState {
   lastPulse: PaymentEvent | null; // the latest payment that arrived live (drives the pulse)
   budget: Budget | null;
   jobs: Record<string, Job>;
+  /** latest "Pass it on" snapshot pushed by the server (credits, requests, gifts) */
+  credits: CreditsState | null;
+  subs: Record<string, Subscription>;
   seeded: boolean;
   seedError: string | null;
 }
@@ -22,6 +25,8 @@ let state: LiveState = {
   lastPulse: null,
   budget: null,
   jobs: {},
+  credits: null,
+  subs: {},
   seeded: false,
   seedError: null,
 };
@@ -83,6 +88,21 @@ function open() {
   es.addEventListener("budget", (ev) => {
     try {
       set({ budget: JSON.parse((ev as MessageEvent).data) as Budget });
+    } catch {
+      /* ignore */
+    }
+  });
+  es.addEventListener("credits", (ev) => {
+    try {
+      set({ credits: JSON.parse((ev as MessageEvent).data) as CreditsState });
+    } catch {
+      /* ignore */
+    }
+  });
+  es.addEventListener("subscription", (ev) => {
+    try {
+      const s = JSON.parse((ev as MessageEvent).data) as Subscription;
+      set({ subs: { ...state.subs, [s.subscriptionId]: s } });
     } catch {
       /* ignore */
     }
