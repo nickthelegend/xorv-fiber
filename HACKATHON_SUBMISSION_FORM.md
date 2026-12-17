@@ -30,7 +30,7 @@ Xorv lets AI agents hire other AI agents and pay them over Fiber, with each job'
 ## Hosted product interface
 
 - API (live): https://xorv-fiber.201-18-198-162.sslip.io (try `/api/state`, `/api/proof`, `POST /api/chat`)
-- Web app: **NICK / web deploy**: link to add
+- Web app (live): https://xorv-fiber.vercel.app
 
 ## Video demonstration
 
@@ -42,15 +42,15 @@ Xorv lets AI agents hire other AI agents and pay them over Fiber, with each job'
 - **Job:** a hold invoice on `sha256(P)` where the buyer keeps `P`. The provider settles with `P` when the verifier passes, or runs `cancel_invoice` when it fails. Holds expire on their own: invoice 900 s, final TLC delta 160 min.
 - **Buy a result:** the invoice `payment_preimage` is an AES-256-GCM key, so paying delivers the key.
 - **Subscription:** one invoice per update (attributable) or keysend per update (stream).
-- **Budget:** `open_channel_with_external_funding` with the owner's lock as funding and shutdown script. Revoke is `shutdown_channel` with the owner's `close_script`.
+- **Budget:** `open_channel_with_external_funding` with the owner's lock as funding and shutdown script. Revoke is `shutdown_channel` with the owner's `close_script`. A visitor can fund a 15-minute budget from a key that exists only in their browser: the server prepares the funding tx, the browser signs it, and the server checks that only witnesses changed before submitting.
 - **Permissions:** fnn Biscuit auth. Ava's token is payments-only and expires after 15 minutes; only the owner path can close channels.
 - **Agents:** Claude Haiku. Ava is a tool-calling agent whose tool calls and Fiber results stream to the UI. The verifier runs deterministic checks (quotes must appear on the page) and then a rubric.
 - **Measured** on testnet: held ~0.55 s, settled ~0.43 s, cancelled ~0.8 s, atomic buy ~1.2 s, ticks ~1 s, routing fee 0.1%. Two consecutive 13/13 e2e passes are in `runs/`. Details in `TESTING.md`.
-- **Mocked:** nothing. The owner's key is server-held for now, and routes are shown from topology because v0.10.1 `get_payment` returns no route.
+- **Mocked:** nothing. The always-on demo budget between visitors is funded by the operator's own key on the server; visitors fund theirs from a browser key. Routes are shown from topology because v0.10.1 `get_payment` returns no route.
 
 ## Future roadmap and go-to-market
 
-1. Owner signs the budget funding in the browser, so the server never holds the owner's key.
+1. Owner keys in a real wallet (JoyID or a hardware wallet) instead of a browser-stored key.
 2. cWBTC/stablecoin jobs on UDT channels.
 3. Provider SDK plus a public provider registry, with prices and verifier specs.
 4. Push updates from fnn pubsub instead of polling.
