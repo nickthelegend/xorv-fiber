@@ -4,6 +4,7 @@
 // first one after a start when there is no snapshot yet. A refresh fans out to every node in parallel with a short
 // per-call timeout; a node that does not answer in time keeps its last view, marked stale.
 
+import { listSubscriptions } from "./flows/subscriptions.js";
 import { AGENT_IDS, CONFIG, HUB, NODES, addressUrl, txUrl, type AgentId } from "./config.js";
 import { auth } from "./auth/biscuit.js";
 import { db } from "./db.js";
@@ -259,9 +260,25 @@ async function freshProof() {
       subscriptionId: p.subscriptionId,
       itemId: p.itemId,
       requestId: p.requestId,
+      route: p.route.map((h) => h.node),
       error: p.error,
       at: p.at,
     })),
+    // watches Maya passed on to Ben: every paid update with who paid it (its route starts at the payer's node)
+    passedOn: listSubscriptions(200)
+      .filter((x) => x.passedAt)
+      .map((x) => ({
+        subscriptionId: x.subscriptionId,
+        provider: x.provider,
+        url: x.url,
+        status: x.status,
+        priceCkb: x.priceCkb,
+        passedAt: x.passedAt,
+        takenOverAt: x.takenOverAt,
+        payer: x.payer,
+        recipient: x.recipient,
+        ticks: x.ticks,
+      })),
     totals: {
       payments: payments.length,
       held: sum("held"),

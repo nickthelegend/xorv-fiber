@@ -3,6 +3,7 @@ import { loadIdentity } from "./nodes.js";
 import { auth } from "./auth/biscuit.js";
 import { initBudget, setBeforeRevoke } from "./flows/budget.js";
 import { cancelAllHeld, startJobReaper } from "./flows/jobs.js";
+import { startCreditsWatch } from "./flows/credits.js";
 import { stopAllSubscriptions } from "./flows/subscriptions.js";
 import { seedCatalog } from "./flows/buy.js";
 import { startServer } from "./server.js";
@@ -31,6 +32,7 @@ async function main(): Promise<void> {
   await stopAllSubscriptions();
   await initBudget().catch((e) => console.error("budget init:", (e as Error).message));
   startJobReaper();
+  startCreditsWatch();
   startServer();
   warmSnapshots();
   void seedCatalog();

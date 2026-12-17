@@ -12,7 +12,7 @@ import { bigToHex, ckbToShannons, hexToBig, money } from "../fiber/amount.js";
 import { avaPay, identity, kaiClient, routeFor } from "../nodes.js";
 import { id as newId } from "../crypto.js";
 import { invalidateChannels, rawChannels, viewChannel } from "../channels.js";
-import { recordPayment, waitPayment, rowToEvent, type PaymentEvent } from "./payments.js";
+import { onPayment, recordPayment, waitPayment, rowToEvent, type PaymentEvent } from "./payments.js";
 import { GuardError, getBudget, spendGuard } from "./budget.js";
 import { outpointTxHash } from "../fiber/client.js";
 
@@ -128,6 +128,22 @@ function publishCredits(): void {
   void creditsState()
     .then((c) => bus.publish({ type: "credits", data: c }))
     .catch((e) => console.error("credits publish:", (e as Error).message));
+}
+
+/**
+ * Push a fresh credits snapshot after any payment that moves Kai's balance (his jobs, his ticks, gifts, returns),
+ * once soon and once after the nodes have settled the channel update, so Ben's screen shows the real balance.
+ */
+export function startCreditsWatch(): void {
+  let t1: NodeJS.Timeout | undefined;
+  let t2: NodeJS.Timeout | undefined;
+  onPayment((p) => {
+    if (p.kind === "invoice" || (p.from !== "kai" && p.to !== "kai")) return;
+    clearTimeout(t1);
+    clearTimeout(t2);
+    t1 = setTimeout(publishCredits, 900);
+    t2 = setTimeout(publishCredits, 3000);
+  });
 }
 
 /** Kai asks Maya for credits: the request IS a Fiber invoice from Kai's node. */
