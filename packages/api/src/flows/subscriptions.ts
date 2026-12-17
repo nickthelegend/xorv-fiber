@@ -4,14 +4,15 @@
 //                      subscription (fnn keysend custom_records are not readable over RPC on the receiving node).
 //   keysend            Ava pushes a keysend per update (spontaneous payment, no invoice round trip): the streaming beat.
 
-import { CONFIG, type ProviderId } from "../config.js";
+import { CONFIG, OWNER_OF, type BuyerId, type ProviderId } from "../config.js";
 import { bus } from "../bus.js";
 import { db, nowIso, parseJson } from "../db.js";
 import { bigToHex, ckbToShannons, hexToBig, money } from "../fiber/amount.js";
-import { avaPay, identity, providerClient } from "../nodes.js";
+import { identity, payClient, providerClient } from "../nodes.js";
 import { id as newId } from "../crypto.js";
 import { recordPayment, waitPayment } from "./payments.js";
 import { GuardError, spendGuard } from "./budget.js";
+import { kaiGuard } from "./credits.js";
 import { watchTick, type WatchUpdate } from "../agents/providers.js";
 import { PRICES } from "../config.js";
 
@@ -34,7 +35,25 @@ interface Row {
   error: string | null;
   created_at: string;
   updated_at: string;
+  payer: BuyerId | null;
+  recipient: BuyerId | null;
+  ticks: string | null;
+  passed_at: string | null;
+  taken_over_at: string | null;
 }
+
+/** One paid update: who paid it (its route starts at that node) and who received the update. */
+export interface Tick {
+  tick: number;
+  payer: BuyerId;
+  recipient: BuyerId;
+  paymentHash: string;
+  ms: number;
+  feeCkb: number;
+  at: string;
+}
+
+const asBuyer = (v: unknown): BuyerId => (v === "kai" ? "kai" : "ava");
 
 function view(r: Row) {
   return {
@@ -52,6 +71,14 @@ function view(r: Row) {
     lastUpdate: parseJson<WatchUpdate | null>(r.last_update, null),
     error: r.error,
     createdAt: r.created_at,
+    /** Who pays each update now, and who receives the updates (Ava = Maya, Kai = Ben). */
+    payer: asBuyer(r.payer),
+    recipient: asBuyer(r.recipient),
+    payerOwner: OWNER_OF[asBuyer(r.payer)],
+    recipientOwner: OWNER_OF[asBuyer(r.recipient)],
+    passedAt: r.passed_at,
+    takenOverAt: r.taken_over_at,
+    ticks: parseJson<Tick[]>(r.ticks, []),
   };
 }
 
@@ -77,18 +104,21 @@ function publish(id: string) {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function payTick(sub: Row, tick: number, mode: SubMode): Promise<{ hash: string; ms: number; fee: bigint }> {
+async function payTick(sub: Row, tick: number, mode: SubMode): Promise<{ hash: string; ms: number; fee: bigint; payer: BuyerId }> {
   const amount = BigInt(sub.price_shannons);
-  await spendGuard(amount, "tick");
+  const payer = asBuyer(sub.payer);
+  if (payer === "kai") await kaiGuard(amount, "tick");
+  else await spendGuard(amount, "tick");
+  const pay = payClient(payer);
   const prov = providerClient[sub.provider];
   if (mode === "keysend") {
     const t0 = performance.now();
-    const sent = await avaPay.sendPayment({ target_pubkey: identity(sub.provider).pubkey, amount: bigToHex(amount), keysend: true, max_fee_amount: bigToHex(amount / 100n), max_fee_rate: "0xa" });
-    const done = await waitPayment(avaPay, sent.payment_hash, ["Success", "Failed"], t0);
+    const sent = await pay.sendPayment({ target_pubkey: identity(sub.provider).pubkey, amount: bigToHex(amount), keysend: true, max_fee_amount: bigToHex(amount / 100n), max_fee_rate: "0xa" });
+    const done = await waitPayment(pay, sent.payment_hash, ["Success", "Failed"], t0);
     if (done.payment.status !== "Success") throw new Error(`keysend failed: ${done.payment.failed_error ?? "unknown"}`);
     const fee = hexToBig(done.payment.fee);
-    recordPayment({ kind: "keysend", flow: "subscription", paymentHash: sent.payment_hash, from: "ava", to: sub.provider, amount, fee, latencyMs: done.ms, subscriptionId: sub.id, status: "Success" });
-    return { hash: sent.payment_hash, ms: done.ms, fee };
+    recordPayment({ kind: "keysend", flow: "subscription", paymentHash: sent.payment_hash, from: payer, to: sub.provider, amount, fee, latencyMs: done.ms, subscriptionId: sub.id, status: "Success" });
+    return { hash: sent.payment_hash, ms: done.ms, fee, payer };
   }
   const inv = await prov.newInvoice({
     amount: bigToHex(amount),
@@ -98,15 +128,15 @@ async function payTick(sub: Row, tick: number, mode: SubMode): Promise<{ hash: s
   });
   const hash = inv.invoice.data.payment_hash;
   const t0 = performance.now();
-  await avaPay.sendPayment({ invoice: inv.invoice_address, max_fee_amount: bigToHex(amount / 100n), max_fee_rate: "0xa" });
-  const done = await waitPayment(avaPay, hash, ["Success", "Failed"], t0);
+  await pay.sendPayment({ invoice: inv.invoice_address, max_fee_amount: bigToHex(amount / 100n), max_fee_rate: "0xa" });
+  const done = await waitPayment(pay, hash, ["Success", "Failed"], t0);
   if (done.payment.status !== "Success") {
     await prov.cancelInvoice(hash).catch(() => {});
     throw new Error(`payment for update ${tick} failed: ${done.payment.failed_error ?? "unknown"}`);
   }
   const fee = hexToBig(done.payment.fee);
-  recordPayment({ kind: "paid", flow: "subscription", paymentHash: hash, from: "ava", to: sub.provider, amount, fee, latencyMs: done.ms, subscriptionId: sub.id, status: "Success" });
-  return { hash, ms: done.ms, fee };
+  recordPayment({ kind: "paid", flow: "subscription", paymentHash: hash, from: payer, to: sub.provider, amount, fee, latencyMs: done.ms, subscriptionId: sub.id, status: "Success" });
+  return { hash, ms: done.ms, fee, payer };
 }
 
 async function oneTick(id: string, tick: number): Promise<void> {
@@ -114,11 +144,18 @@ async function oneTick(id: string, tick: number): Promise<void> {
   const prev = parseJson<WatchUpdate | null>(sub.last_update, null);
   const update = await watchTick(sub.url, tick, prev?.pageHash ?? null);
   const pay = await payTick(sub, tick, sub.mode);
-  const payments = [...parseJson<string[]>(sub.payments, []), pay.hash];
-  db.prepare("UPDATE subscriptions SET updates = ?, paid_shannons = ?, payments = ?, last_update = ?, updated_at = ? WHERE id = ?").run(
+  // re-read: the subscription may have been passed on while this update was being paid
+  const cur = row(id);
+  const payments = [...parseJson<string[]>(cur.payments, []), pay.hash];
+  const ticks: Tick[] = [
+    ...parseJson<Tick[]>(cur.ticks, []),
+    { tick, payer: pay.payer, recipient: asBuyer(cur.recipient), paymentHash: pay.hash, ms: pay.ms, feeCkb: money(pay.fee).ckb, at: nowIso() },
+  ];
+  db.prepare("UPDATE subscriptions SET updates = ?, paid_shannons = ?, payments = ?, ticks = ?, last_update = ?, updated_at = ? WHERE id = ?").run(
     tick,
-    (BigInt(sub.paid_shannons) + BigInt(sub.price_shannons)).toString(),
+    (BigInt(cur.paid_shannons) + BigInt(cur.price_shannons)).toString(),
     JSON.stringify(payments),
+    JSON.stringify(ticks),
     JSON.stringify(update),
     nowIso(),
     id,
@@ -148,6 +185,7 @@ async function loop(id: string): Promise<void> {
 
 export async function startSubscription(opts: {
   sessionId?: string | null;
+  buyer?: BuyerId;
   provider: ProviderId;
   url: string;
   intervalS?: number;
@@ -161,12 +199,14 @@ export async function startSubscription(opts: {
   const maxUpdates = Math.max(1, Math.min(10, Math.round(opts.maxUpdates ?? 3)));
   const mode: SubMode = opts.mode === "keysend" ? "keysend" : "invoice";
   const price = ckbToShannons(PRICES.scout.watch);
-  await spendGuard(price * BigInt(maxUpdates), "tick");
+  const buyer: BuyerId = opts.buyer ?? "ava";
+  if (buyer === "kai") await kaiGuard(price, "tick");
+  else await spendGuard(price * BigInt(maxUpdates), "tick");
   const id = newId("sub");
   const now = nowIso();
   db.prepare(
-    "INSERT INTO subscriptions(id, session_id, provider, url, status, interval_s, max_updates, price_shannons, mode, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-  ).run(id, opts.sessionId ?? null, opts.provider, opts.url, "running", intervalS, maxUpdates, price.toString(), mode, now, now);
+    "INSERT INTO subscriptions(id, session_id, provider, url, status, interval_s, max_updates, price_shannons, mode, created_at, updated_at, payer, recipient) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+  ).run(id, opts.sessionId ?? null, opts.provider, opts.url, "running", intervalS, maxUpdates, price.toString(), mode, now, now, buyer, buyer);
   publish(id);
   // first update + payment inline, so the caller sees it; the rest run in the background
   try {
@@ -201,7 +241,55 @@ export async function stopSubscription(id: string) {
   return getSubscription(id);
 }
 
-export async function stopAllSubscriptions(): Promise<void> {
-  const ids = db.prepare("SELECT id FROM subscriptions WHERE status = 'running'").all() as { id: string }[];
+export async function stopAllSubscriptions(payer?: BuyerId): Promise<void> {
+  const ids = (
+    payer ? db.prepare("SELECT id FROM subscriptions WHERE status = 'running' AND payer = ?").all(payer) : db.prepare("SELECT id FROM subscriptions WHERE status = 'running'").all()
+  ) as { id: string }[];
   for (const { id } of ids) await stopSubscription(id);
+}
+
+/** The running subscription to act on: the given id, or the newest running one that matches. */
+function pickRunning(id: unknown, where: (r: Row) => boolean, what: string): Row {
+  if (typeof id === "string" && id) {
+    const r = row(id);
+    if (r.status !== "running") throw new GuardError("not_running", `subscription ${id} is ${r.status}; only a running watch can be ${what}`);
+    return r;
+  }
+  const rs = (db.prepare("SELECT * FROM subscriptions WHERE status = 'running' ORDER BY created_at DESC").all() as unknown as Row[]).filter(where);
+  if (rs.length === 0) throw new GuardError("no_subscription", `there is no running subscription that can be ${what}`);
+  return rs[0];
+}
+
+/**
+ * Maya passes her running watch on to Ben: from the next update on, Ben (Kai) receives the updates.
+ * payer "ava" = a gift (Maya keeps paying per update from her budget); payer "kai" = Ben pays from his credits.
+ */
+export async function passOnSubscription(p: { subscriptionId?: unknown; to?: unknown; payer?: unknown }) {
+  if (p.to !== undefined && p.to !== "kai") throw new GuardError("bad_input", "a subscription can be passed on to kai (Ben's agent)");
+  const payer: BuyerId = p.payer === "kai" ? "kai" : "ava";
+  const r = pickRunning(p.subscriptionId, (x) => asBuyer(x.recipient) === "ava" && asBuyer(x.payer) === "ava", "passed on");
+  if (asBuyer(r.recipient) !== "ava" || asBuyer(r.payer) !== "ava") throw new GuardError("not_yours", "only a watch that Maya receives and pays for can be passed on");
+  if (payer === "kai") await kaiGuard(BigInt(r.price_shannons), "tick");
+  db.prepare("UPDATE subscriptions SET recipient = 'kai', payer = ?, passed_at = ?, updated_at = ? WHERE id = ?").run(payer, nowIso(), nowIso(), r.id);
+  publish(r.id);
+  const v = getSubscription(r.id);
+  return {
+    ...v,
+    note:
+      payer === "ava"
+        ? `From update ${v.updates + 1} on, ${OWNER_OF.kai} receives the updates and ${OWNER_OF.ava} keeps paying ${v.priceCkb} CKB per update from her budget.`
+        : `From update ${v.updates + 1} on, ${OWNER_OF.kai} receives the updates and pays ${v.priceCkb} CKB per update from his credits.`,
+  };
+}
+
+/** Ben takes over paying for a watch that was passed on to him. */
+export async function takeOverSubscription(p: { subscriptionId?: unknown }) {
+  const r = pickRunning(p.subscriptionId, (x) => asBuyer(x.recipient) === "kai" && asBuyer(x.payer) === "ava", "taken over");
+  if (asBuyer(r.recipient) !== "kai") throw new GuardError("not_yours", "this watch was not passed on to Ben");
+  if (asBuyer(r.payer) === "kai") throw new GuardError("already_paying", "Kai already pays for this watch");
+  await kaiGuard(BigInt(r.price_shannons), "tick");
+  db.prepare("UPDATE subscriptions SET payer = 'kai', taken_over_at = ?, updated_at = ? WHERE id = ?").run(nowIso(), nowIso(), r.id);
+  publish(r.id);
+  const v = getSubscription(r.id);
+  return { ...v, note: `From update ${v.updates + 1} on, Kai pays ${v.priceCkb} CKB per update from ${OWNER_OF.kai}'s credits.` };
 }

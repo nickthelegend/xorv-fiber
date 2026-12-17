@@ -11,7 +11,7 @@
 import { writeFileSync, existsSync } from "node:fs";
 import { AGENT_IDS, HUB, type AgentId, type ProviderId } from "./config.js";
 import { newRootKey } from "./auth/biscuit.js";
-import { avaOwner, identity, loadIdentity, providerClient, viewClient } from "./nodes.js";
+import { avaOwner, identity, kaiClient, loadIdentity, providerClient, viewClient } from "./nodes.js";
 import { hexToBig, bigToHex, ckbToShannons, money } from "./fiber/amount.js";
 import { outpointTxHash, type FiberClient } from "./fiber/client.js";
 import { getBudget, initBudget, openBudget } from "./flows/budget.js";
@@ -20,7 +20,9 @@ import { waitPayment } from "./flows/payments.js";
 import { db, recordOnchain } from "./db.js";
 
 function writer(id: AgentId): FiberClient {
-  return id === "ava" ? avaOwner : providerClient[id];
+  if (id === "ava") return avaOwner;
+  if (id === "kai") return kaiClient;
+  return providerClient[id];
 }
 
 async function main() {

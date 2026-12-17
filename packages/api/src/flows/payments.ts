@@ -9,7 +9,7 @@ import { money } from "../fiber/amount.js";
 import { routeFor } from "../nodes.js";
 
 export type PaymentKind = "invoice" | "held" | "settled" | "cancelled" | "paid" | "keysend" | "failed";
-export type Flow = "job" | "buy" | "subscription";
+export type Flow = "job" | "buy" | "subscription" | "gift" | "return";
 
 export interface PaymentEvent {
   id: number;
@@ -28,6 +28,7 @@ export interface PaymentEvent {
   jobId: string | null;
   subscriptionId: string | null;
   itemId: string | null;
+  requestId: string | null;
   status: string | null;
   error: string | null;
   at: string;
@@ -54,6 +55,7 @@ export function recordPayment(p: {
   jobId?: string | null;
   subscriptionId?: string | null;
   itemId?: string | null;
+  requestId?: string | null;
   status?: string | null;
   error?: string | null;
 }): PaymentEvent {
@@ -66,7 +68,7 @@ export function recordPayment(p: {
   const r = db
     .prepare(
       `INSERT INTO payments(kind, flow, payment_hash, from_agent, to_agent, amount_shannons, fee_shannons, latency_ms,
-        job_id, subscription_id, item_id, status, error, route, at, budget_channel) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        job_id, subscription_id, item_id, status, error, route, at, budget_channel, request_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       p.kind,
@@ -85,6 +87,7 @@ export function recordPayment(p: {
       JSON.stringify(route),
       at,
       budgetChannel,
+      p.requestId ?? null,
     );
   const ev: PaymentEvent = {
     id: Number(r.lastInsertRowid),
@@ -103,6 +106,7 @@ export function recordPayment(p: {
     jobId: p.jobId ?? null,
     subscriptionId: p.subscriptionId ?? null,
     itemId: p.itemId ?? null,
+    requestId: p.requestId ?? null,
     status: p.status ?? null,
     error: p.error ?? null,
     at,
@@ -125,6 +129,7 @@ interface Row {
   job_id: string | null;
   subscription_id: string | null;
   item_id: string | null;
+  request_id?: string | null;
   status: string | null;
   error: string | null;
   route: string | null;
@@ -149,6 +154,7 @@ export function rowToEvent(r: Row): PaymentEvent {
     jobId: r.job_id,
     subscriptionId: r.subscription_id,
     itemId: r.item_id,
+    requestId: r.request_id ?? null,
     status: r.status,
     error: r.error,
     at: r.at,

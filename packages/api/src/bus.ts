@@ -6,7 +6,8 @@ export type BusEvent =
   | { type: "payment"; data: unknown }
   | { type: "job"; data: unknown }
   | { type: "subscription"; data: unknown }
-  | { type: "budget"; data: unknown };
+  | { type: "budget"; data: unknown }
+  | { type: "credits"; data: unknown };
 
 class Bus extends EventEmitter {
   publish(ev: BusEvent): void {

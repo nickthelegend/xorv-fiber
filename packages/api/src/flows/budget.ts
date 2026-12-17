@@ -72,13 +72,13 @@ export function todayStartIso(): string {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
 }
 
-/** Spent today = settled jobs + atomic buys + keysends, plus money held in open jobs right now. */
+/** Spent today = settled jobs + atomic buys + keysends + gifts (all 'paid'), plus money held in Ava's open jobs right now. */
 export function spentTodayShannons(): bigint {
   const paid = db
     .prepare("SELECT amount_shannons FROM payments WHERE from_agent = 'ava' AND kind IN ('settled','paid','keysend') AND at >= ?")
     .all(todayStartIso()) as { amount_shannons: string }[];
   const held = db
-    .prepare("SELECT price_shannons FROM jobs WHERE status IN ('held','working','delivered','verifying','passed','failed_verification')")
+    .prepare("SELECT price_shannons FROM jobs WHERE buyer = 'ava' AND status IN ('held','working','delivered','verifying','passed','failed_verification')")
     .all() as { price_shannons: string }[];
   return [...paid.map((r) => r.amount_shannons), ...held.map((r) => r.price_shannons)].reduce((s, v) => s + BigInt(v), 0n);
 }
@@ -235,7 +235,7 @@ export async function setLimits(p: { perJobCapCkb?: unknown; dailyCapCkb?: unkno
   return limits();
 }
 
-export async function spendGuard(amount: bigint, kind: "job" | "buy" | "tick"): Promise<void> {
+export async function spendGuard(amount: bigint, kind: "job" | "buy" | "tick" | "gift"): Promise<void> {
   const row = currentRow();
   if (!row) throw new GuardError("no_budget", "Ava has no budget channel. The owner has to open one first.");
   const c = await budgetChannel(row);
@@ -243,7 +243,7 @@ export async function spendGuard(amount: bigint, kind: "job" | "buy" | "tick"): 
   if (status !== "active") throw new GuardError("budget_" + status, `Ava's budget channel is ${status}; she cannot pay.`);
   if (auth.enabled && !auth.avaActive) throw new GuardError("token_revoked", "Ava's payment token was revoked by the owner.");
   const lim = limits();
-  if (kind !== "tick" && amount > ckbToShannons(lim.perJobCapCkb)) {
+  if ((kind === "job" || kind === "buy") && amount > ckbToShannons(lim.perJobCapCkb)) {
     throw new GuardError("over_job_cap", `${money(amount).ckb} CKB is above the per-job cap of ${lim.perJobCapCkb} CKB set by the owner.`);
   }
   const spent = spentTodayShannons();

@@ -1,6 +1,6 @@
 // One FiberClient per agent node. Ava's node may require Biscuit tokens; each caller role gets its own client.
 
-import { NODES, HUB, type AgentId } from "./config.js";
+import { CONFIG, NODES, HUB, type AgentId, type BuyerId, type ProviderId } from "./config.js";
 import { FiberClient } from "./fiber/client.js";
 import { auth } from "./auth/biscuit.js";
 import { scriptToAddress } from "./ckb/chain.js";
@@ -13,15 +13,25 @@ export const avaOwner = new FiberClient("ava(owner)", NODES.ava.rpc, () => auth.
 /** Read-only client on Ava's node for the switchboard. */
 export const avaView = new FiberClient("ava(view)", NODES.ava.rpc, () => auth.token("switchboard"));
 
-export const providerClient: Record<Exclude<AgentId, "ava">, FiberClient> = {
+export const providerClient: Record<ProviderId, FiberClient> = {
   scout: new FiberClient("scout", NODES.scout.rpc),
   lexi: new FiberClient("lexi", NODES.lexi.rpc),
   hazy: new FiberClient("hazy", NODES.hazy.rpc),
 };
 
+/** Kai's node (Ben's agent). No Biscuit: Kai can only ever spend what is in his channel, which others filled. */
+export const kaiClient = new FiberClient("kai", NODES.kai.rpc);
+
+/** The client a buyer agent pays with. */
+export function payClient(b: BuyerId): FiberClient {
+  return b === "kai" ? kaiClient : avaPay;
+}
+
 /** Client used for read-only views of any node. */
 export function viewClient(id: AgentId): FiberClient {
-  return id === "ava" ? avaView : providerClient[id];
+  if (id === "ava") return avaView;
+  if (id === "kai") return kaiClient;
+  return providerClient[id];
 }
 
 export interface NodeIdentity {
@@ -63,10 +73,20 @@ export function nameForPubkey(pubkey: string): string {
   return pubkey.slice(0, 10) + "…";
 }
 
+/** Path from a node to the hub: every node has a channel with bottle, except Kai, whose only channel is with kaiPeer. */
+function toHub(id: AgentId): string[] {
+  return id === "kai" ? ["kai", CONFIG.kaiPeer, HUB.id] : [id, HUB.id];
+}
+
+/** The route a payment takes, from our topology (fnn 0.10.1 get_payment returns no route). */
 export function routeFor(from: AgentId, to: AgentId) {
-  return [
-    { node: from, pubkey: identities.get(from)?.pubkey ?? null },
-    { node: HUB.id, pubkey: HUB.pubkey },
-    { node: to, pubkey: identities.get(to)?.pubkey ?? null },
-  ];
+  let path: string[];
+  if (from === "kai" && to === CONFIG.kaiPeer) path = ["kai", to];
+  else if (from === CONFIG.kaiPeer && to === "kai") path = [from, "kai"];
+  else {
+    const a = toHub(from);
+    const b = toHub(to).reverse();
+    path = [...a, ...b.slice(1)];
+  }
+  return path.map((n) => ({ node: n, pubkey: n === HUB.id ? HUB.pubkey : (identities.get(n as AgentId)?.pubkey ?? null) }));
 }

@@ -21,8 +21,9 @@ async function main(): Promise<void> {
   }
   console.log(`owner: ${await ownerAddress().catch((e) => `unavailable (${(e as Error).message})`)}`);
   setBeforeRevoke(async () => {
-    await stopAllSubscriptions();
-    await cancelAllHeld("owner revoked the budget");
+    // only what Maya's budget pays for: Kai's jobs and the watches Ben pays for keep running on his own credits
+    await stopAllSubscriptions("ava");
+    await cancelAllHeld("owner revoked the budget", "ava");
   });
   // Anything still held from a previous run goes back to Ava.
   const n = await cancelAllHeld("server restarted before a decision").catch(() => 0);

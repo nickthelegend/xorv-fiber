@@ -47,6 +47,11 @@ CREATE TABLE IF NOT EXISTS onchain (
   tx_hash TEXT PRIMARY KEY, label TEXT NOT NULL, at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS credit_requests (
+  id TEXT PRIMARY KEY, from_agent TEXT NOT NULL, to_owner TEXT NOT NULL, amount_shannons TEXT NOT NULL, note TEXT,
+  invoice TEXT NOT NULL, payment_hash TEXT NOT NULL, expires_at TEXT NOT NULL, status TEXT NOT NULL,
+  paid_at TEXT, latency_ms INTEGER, fee_shannons TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
 `);
 
 // columns added after the first deploy
@@ -59,6 +64,14 @@ for (const sql of [
   "ALTER TABLE budget_channels ADD COLUMN revoked_at TEXT",
   "ALTER TABLE budget_channels ADD COLUMN revoke_reason TEXT",
   "ALTER TABLE payments ADD COLUMN budget_channel TEXT",
+  // pass it on: who pays (buyer / payer) and who receives (recipient)
+  "ALTER TABLE jobs ADD COLUMN buyer TEXT NOT NULL DEFAULT 'ava'",
+  "ALTER TABLE subscriptions ADD COLUMN payer TEXT NOT NULL DEFAULT 'ava'",
+  "ALTER TABLE subscriptions ADD COLUMN recipient TEXT NOT NULL DEFAULT 'ava'",
+  "ALTER TABLE subscriptions ADD COLUMN ticks TEXT NOT NULL DEFAULT '[]'",
+  "ALTER TABLE subscriptions ADD COLUMN passed_at TEXT",
+  "ALTER TABLE subscriptions ADD COLUMN taken_over_at TEXT",
+  "ALTER TABLE payments ADD COLUMN request_id TEXT",
 ]) {
   try {
     db.exec(sql);

@@ -10,6 +10,7 @@ import { chat, type ChatEvent } from "./agents/ava.js";
 import { getJob, listJobs } from "./flows/jobs.js";
 import { listPayments } from "./flows/payments.js";
 import { listSubscriptions } from "./flows/subscriptions.js";
+import { creditsState } from "./flows/credits.js";
 import { GuardError, getBudget, getBudgetFacts, openBudget, prepareExternal, revokeBudget, setLimits, submitExternal, verifyRevokeProof, waitCommitted } from "./flows/budget.js";
 import { balance, claimFaucet } from "./faucet.js";
 import { viewClient } from "./nodes.js";
@@ -152,7 +153,8 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method === "GET" && path === "/api/providers") return json(res, 200, { providers: await listProviders() });
   if (req.method === "GET" && path === "/api/jobs") {
     const limit = Math.min(200, Number(url.searchParams.get("limit") ?? 50) || 50);
-    return json(res, 200, { jobs: listJobs(limit) });
+    const buyer = url.searchParams.get("buyer");
+    return json(res, 200, { jobs: listJobs(limit, buyer === "kai" || buyer === "ava" ? buyer : undefined) });
   }
   if (req.method === "GET" && path.startsWith("/api/jobs/")) {
     const id = decodeURIComponent(path.slice("/api/jobs/".length));
@@ -168,6 +170,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return json(res, 200, { payments: listPayments(since ? { since: Number(since) } : { limit: 200 }) });
   }
   if (req.method === "GET" && path === "/api/proof") return json(res, 200, await buildProof());
+  if (req.method === "GET" && path === "/api/credits") return json(res, 200, await creditsState());
 
   if (req.method === "GET" && path === "/api/events") {
     sseStart(res);
@@ -202,9 +205,15 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let closed = false;
     req.on("close", () => (closed = true));
     const ping = setInterval(() => !closed && res.write(": ping\n\n"), 15_000);
-    await chat(message, typeof body.sessionId === "string" ? body.sessionId : undefined, (ev: ChatEvent) => {
-      if (!closed) sseSend(res, ev.type, ev.data);
-    });
+    const agent = body.agent === "kai" ? "kai" : "ava";
+    await chat(
+      message,
+      typeof body.sessionId === "string" ? body.sessionId : undefined,
+      (ev: ChatEvent) => {
+        if (!closed) sseSend(res, ev.type, ev.data);
+      },
+      agent,
+    );
     clearInterval(ping);
     res.end();
     return;

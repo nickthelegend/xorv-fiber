@@ -1,8 +1,10 @@
 // Runtime configuration. Everything secret comes from the environment (root-only env file on the VPS);
 // nothing here is a secret.
 
-export type AgentId = "ava" | "scout" | "lexi" | "hazy";
+export type AgentId = "ava" | "scout" | "lexi" | "hazy" | "kai";
 export type ProviderId = "scout" | "lexi" | "hazy";
+/** Buyer agents: Ava works for Maya (budget = an owner-funded channel); Kai works for Ben (credits = what others sent him). */
+export type BuyerId = "ava" | "kai";
 
 function env(name: string, fallback?: string): string {
   const v = process.env[name];
@@ -26,9 +28,13 @@ export const NODES: Record<AgentId, { name: string; role: "buyer" | "provider"; 
   scout: { name: "Scout", role: "provider", rpc: env("XORV_RPC_SCOUT", "http://127.0.0.1:8227") },
   lexi: { name: "Lexi", role: "provider", rpc: env("XORV_RPC_LEXI", "http://127.0.0.1:8247") },
   hazy: { name: "Hazy", role: "provider", rpc: env("XORV_RPC_HAZY", "http://127.0.0.1:8257") },
+  kai: { name: "Kai", role: "buyer", rpc: env("XORV_RPC_KAI", "http://127.0.0.1:8287") },
 };
 
-export const AGENT_IDS: AgentId[] = ["ava", "scout", "lexi", "hazy"];
+export const AGENT_IDS: AgentId[] = ["ava", "scout", "lexi", "hazy", "kai"];
+export const BUYER_IDS: BuyerId[] = ["ava", "kai"];
+/** Who each buyer agent works for (the two people in the demo). */
+export const OWNER_OF: Record<BuyerId, string> = { ava: "Maya", kai: "Ben" };
 export const PROVIDER_IDS: ProviderId[] = ["scout", "lexi", "hazy"];
 
 // The public testnet routing node every one of our nodes has a channel with.
@@ -51,6 +57,11 @@ export const CONFIG = {
   // money limits
   perJobCapCkb: num("XORV_PER_JOB_CAP_CKB", 20),
   dailyCapCkb: num("XORV_DAILY_CAP_CKB", 150),
+  // Pass it on: Kai's credits are his real outbound balance; gifts come out of Ava's budget (and count toward its caps)
+  kaiPerJobCapCkb: num("XORV_KAI_PER_JOB_CAP_CKB", 10),
+  giftCapCkb: num("XORV_GIFT_CAP_CKB", 50),
+  /** The node Kai's only channel is with (that node funded it, so Kai starts with 0 CKB to spend). */
+  kaiPeer: env("XORV_KAI_PEER", "scout") as ProviderId,
   // public demo limits
   chatPerIpPer10Min: num("XORV_CHAT_PER_IP_PER_10MIN", 12),
   chatPerDay: num("XORV_CHAT_PER_DAY", 400),
