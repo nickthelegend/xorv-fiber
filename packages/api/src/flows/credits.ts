@@ -254,25 +254,36 @@ export async function returnCredits(p: { amountCkb?: unknown } = {}) {
   if (w.channelState !== "ChannelReady") throw new GuardError("no_channel", `Kai's channel is ${w.channelState}.`);
   const local = BigInt(w.spendableShannons);
   const target = identity("ava").pubkey;
-  let amount: bigint;
+  // amounts to try, largest first: a fixed amount, or everything that is left minus routing fees (so Kai ends at ~0)
+  let tries: bigint[];
   if (p.amountCkb !== undefined && p.amountCkb !== null) {
     const n = typeof p.amountCkb === "number" ? p.amountCkb : Number(p.amountCkb);
     if (!Number.isFinite(n) || n <= 0) throw new GuardError("bad_amount", "amountCkb must be a positive number");
-    amount = ckbToShannons(n);
+    tries = [ckbToShannons(n)];
   } else {
-    // everything that is left: ask the node what routing costs (dry run), so Kai ends at ~0 rather than keeping a fee buffer
+    // ask the node what routing costs (dry run); the path finder needs a little room above amount + fee
     let fee = local / 250n + 1n;
-    for (let i = 0; i < 2; i++) {
-      const dry = await kaiClient.sendPayment({ target_pubkey: target, amount: bigToHex(local - fee), keysend: true, dry_run: true }).catch(() => null);
-      if (!dry) break;
-      fee = hexToBig(dry.fee) + 1n;
-    }
-    amount = local - fee;
+    const dry = await kaiClient.sendPayment({ target_pubkey: target, amount: bigToHex(local - fee), keysend: true, dry_run: true }).catch(() => null);
+    if (dry) fee = hexToBig(dry.fee) + 1n;
+    tries = [local - fee - fee / 4n, local - fee * 2n, local - fee * 3n - 1_000_000n];
   }
-  if (amount < 100_000_000n) throw new GuardError("nothing_to_return", `Kai has ${w.spendableCkb} CKB; there is nothing (≥ 1 CKB) to return.`);
-  if (amount > local) throw new GuardError("out_of_credits", `Kai has ${w.spendableCkb} CKB; he cannot return ${money(amount).ckb} CKB plus fees.`);
+  const amount0 = tries[0];
+  if (amount0 < 100_000_000n) throw new GuardError("nothing_to_return", `Kai has ${w.spendableCkb} CKB; there is nothing (≥ 1 CKB) to return.`);
+  if (amount0 > local) throw new GuardError("out_of_credits", `Kai has ${w.spendableCkb} CKB; he cannot return ${money(amount0).ckb} CKB plus fees.`);
   const t0 = performance.now();
-  const sent = await kaiClient.sendPayment({ target_pubkey: target, amount: bigToHex(amount), keysend: true, max_fee_amount: bigToHex(amount / 100n + 1n), max_fee_rate: "0xa" });
+  let sent: Awaited<ReturnType<typeof kaiClient.sendPayment>> | null = null;
+  let amount = amount0;
+  for (const [i, a] of tries.entries()) {
+    amount = a;
+    try {
+      sent = await kaiClient.sendPayment({ target_pubkey: target, amount: bigToHex(a), keysend: true, max_fee_amount: bigToHex(a / 100n + 1n), max_fee_rate: "0xa" });
+      break;
+    } catch (e) {
+      // path finding failed before anything was sent: try a slightly smaller amount
+      if (i === tries.length - 1 || !/no path found|Insufficient balance/i.test((e as Error).message)) throw e;
+    }
+  }
+  if (!sent) throw new GuardError("return_failed", "returning credits failed: no route");
   const done = await waitPayment(kaiClient, sent.payment_hash, ["Success", "Failed"], t0);
   if (done.payment.status !== "Success") {
     const msg = done.payment.failed_error ?? "unknown";
