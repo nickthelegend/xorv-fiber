@@ -171,7 +171,11 @@ for `GET /api/proof`.
 
 ### `GET /api/state`
 
-The switchboard: every node and channel, the owner and the budget. Cached up to 3 s.
+The switchboard: every node and channel, the owner and the budget. A stale-while-revalidate snapshot: answered at
+once from the last snapshot (`updatedAt` = when it was built, `ageMs` = its age now, `refreshing` = a background refresh
+is running; one starts when the snapshot is 3 s old). A node that did not answer the last refresh within 1.5 s keeps its
+previous view with `"stale": true, "staleSince": "…", "error": "…"`; the top-level `"stale"` is true if any node or the
+budget is stale. `/api/proof` works the same way (`updatedAt`, `ageMs`, `refreshing`).
 
 ```jsonc
 {

@@ -145,6 +145,30 @@ Run 4 (`--expiry`), the automatic parts (owner key `ckt1qzda0cr0…ny`, made in 
 CORS was checked on the public host: `/api/state`, the `/api/events` stream and the `OPTIONS /api/chat` preflight echo
 `https://*.vercel.app`, `http://localhost:*` and `http://127.0.0.1:*` origins, and send no CORS header for other origins.
 
+## `/api/state` and `/api/proof` latency
+
+The UI saw `/api/state` take 7–20 s while a budget was being restored: each cache miss rebuilt the snapshot inline
+from fnn RPCs (four nodes, Ava's channel list, graph capacities, the CKB indexer), and a node busy funding or closing a
+channel held the request. Now both routes are stale-while-revalidate snapshots. A request gets the last snapshot at once
+(`updatedAt`, `ageMs`, `refreshing`). If the snapshot is 3 s old or more, the request starts one background refresh. The
+refresh fans out to the nodes and the budget in parallel with a 1.5 s per-call timeout. A node that misses it keeps its
+last view with `stale: true` and `staleSince`, and the top-level `stale` is set. No request waits on an RPC except the
+very first one after boot, and the snapshots are warmed at boot.
+
+Measured on the VPS against the internal address (`10.0.1.1:8790`, so server time plus loopback), 20 sequential
+requests per row. With 0.5 s spacing most requests hit the old 3 s cache. With 3.2 s spacing every request finds the
+snapshot expired, which is the polling UI's case. All runs were at rest: no restore was running.
+
+| Route | Before p50 / p95 / max (ms) | After p50 / p95 / max (ms) |
+| --- | --- | --- |
+| `/api/state`, 0.5 s spacing | 2 / 107 / 198 | 2 / 6 / 7 |
+| `/api/proof`, 0.5 s spacing | 4 / 21 / 192 | 2 / 7 / 8 |
+| `/api/state`, 3.2 s spacing | 20 / 200 / 211 | 6 / 13 / 14 |
+| `/api/proof`, 3.2 s spacing | 18 / 216 / 256 | 8 / 24 / 24 |
+
+From outside, a Mac to the public host, time to first byte was p50 ≈ 230 ms and p95 ≈ 655 ms for both routes after the
+change. That is network and TLS, not the server.
+
 ## Checks you can repeat
 
 ```sh
