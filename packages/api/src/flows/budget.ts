@@ -195,8 +195,30 @@ async function watchLoop(): Promise<void> {
 }
 
 /** Opens a public channel Ava ↔ bottle funded from the owner's address. Returns once the funding tx is submitted. */
+/** 100 CKB of every V2 channel is reserve; the hub auto-accepts only when funding minus reserve reaches its advertised minimum. */
+const CHANNEL_RESERVE_CKB = 100;
+
+export async function hubAutoAcceptMinCkb(): Promise<number | null> {
+  let after: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const r = await avaView.graphNodes({ limit: "0x200", ...(after ? { after } : {}) });
+    const n = r.nodes.find((x) => x.pubkey === HUB.pubkey);
+    if (n) return Number(hexToBig(n.auto_accept_min_ckb_funding_amount)) / 1e8;
+    if (!r.last_cursor || r.nodes.length === 0) return null;
+    after = r.last_cursor;
+  }
+  return null;
+}
+
 export async function openOwnerFundedChannel(amountCkb: number): Promise<{ channelId: string; fundingTx: string; openMs: number }> {
-  if (amountCkb < 100 || amountCkb > 1000) throw new GuardError("bad_amount", "amountCkb must be 100–1000");
+  if (!(amountCkb >= 100 && amountCkb <= 1000)) throw new GuardError("bad_amount", "amountCkb must be 100–1000");
+  const min = await hubAutoAcceptMinCkb().catch(() => null);
+  if (min !== null && amountCkb - CHANNEL_RESERVE_CKB < min) {
+    throw new GuardError(
+      "below_hub_minimum",
+      `${HUB.name} auto-accepts channels with at least ${min} CKB spendable; ${amountCkb} CKB leaves ${amountCkb - CHANNEL_RESERVE_CKB} after the ${CHANNEL_RESERVE_CKB} CKB reserve. Use at least ${min + CHANNEL_RESERVE_CKB} CKB.`,
+    );
+  }
   const lock = await ownerLock();
   const t0 = performance.now();
   const opened = await avaOwner.openChannelWithExternalFunding({

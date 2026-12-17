@@ -224,7 +224,7 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method === "POST" && path === "/api/budget/open") {
     if (!ownerOk(req)) return fail(res, 401, "unauthorized", "owner token required (Authorization: Bearer …)");
     const body = await readBody(req);
-    const amount = typeof body.amountCkb === "number" ? body.amountCkb : 400;
+    const amount = typeof body.amountCkb === "number" ? body.amountCkb : 600;
     return json(res, 202, await openBudget(amount));
   }
 

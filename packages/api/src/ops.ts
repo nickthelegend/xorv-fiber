@@ -5,6 +5,7 @@
 //   node dist/ops.js close-channel <node> <channelId> [owner|node]   cooperative close (leftover to owner or the node wallet)
 //   node dist/ops.js open-hub-channel <node> <ckb>           node-funded public channel to bottle
 //   node dist/ops.js rebalance <provider> <ckb>              provider keysends back to Ava to free inbound liquidity
+//   node dist/ops.js pending | abandon <node> <channelId>    list / drop channels that never finished opening
 // No command prints a secret.
 
 import { writeFileSync, existsSync } from "node:fs";
@@ -50,7 +51,7 @@ async function main() {
     }
     case "open-budget": {
       for (const id of AGENT_IDS) await loadIdentity(id);
-      console.log(JSON.stringify(await openBudget(Number(args[0] ?? 400)), null, 1));
+      console.log(JSON.stringify(await openBudget(Number(args[0] ?? 600)), null, 1));
       return;
     }
     case "close-channel": {
@@ -77,6 +78,20 @@ async function main() {
       console.log(JSON.stringify(r));
       return;
     }
+    case "abandon": {
+      // drop a channel that never finished opening (e.g. external funding the hub did not accept)
+      const [node, channelId] = args as [AgentId, string];
+      await writer(node).abandonChannel(channelId);
+      console.log(`abandoned ${channelId}`);
+      return;
+    }
+    case "pending": {
+      for (const id of AGENT_IDS) {
+        const ch = await viewClient(id).listChannels({});
+        for (const c of ch.channels) if (c.state.state_name !== "ChannelReady") console.log(`${id} ${c.channel_id} ${c.state.state_name} ${JSON.stringify(c.state.state_flags ?? "")}`);
+      }
+      return;
+    }
     case "rebalance": {
       const [p, ckb] = args as [ProviderId, string];
       for (const id of AGENT_IDS) await loadIdentity(id);
@@ -89,7 +104,7 @@ async function main() {
       return;
     }
     default:
-      console.log("commands: biscuit-keygen | status | open-budget | close-channel | open-hub-channel | rebalance");
+      console.log("commands: biscuit-keygen | status | pending | open-budget | close-channel | abandon | open-hub-channel | rebalance");
   }
 }
 

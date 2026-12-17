@@ -134,6 +134,9 @@ export class FiberClient {
   listPayments(p: { status?: string; limit?: string; after?: string } = {}) {
     return this.call<{ payments: Payment[]; last_cursor: string | null }>("list_payments", p);
   }
+  graphNodes(p: { limit?: string; after?: string } = {}) {
+    return this.call<{ nodes: { pubkey: string; node_name: string; version?: string; auto_accept_min_ckb_funding_amount: string }[]; last_cursor: string | null }>("graph_nodes", p, 20_000);
+  }
   graphChannels(p: { limit?: string; after?: string } = {}) {
     return this.call<{ channels: GraphChannel[]; last_cursor: string | null }>("graph_channels", p, 20_000);
   }

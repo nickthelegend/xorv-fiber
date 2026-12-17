@@ -198,7 +198,7 @@ async function main() {
   if (REVOKE) {
     let channelId = "";
     await step("owner funds a channel (external funding)", async () => {
-      const r = await openOwnerFundedChannel(150);
+      const r = await openOwnerFundedChannel(500);
       channelId = r.channelId;
       const t0 = Date.now();
       for (;;) {

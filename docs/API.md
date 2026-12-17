@@ -241,7 +241,7 @@ owner's address on chain. Waits up to 60 s for the close transaction hash.
 
 ### `POST /api/budget/open` (owner only)
 
-Header as above. Body: `{ "amountCkb": 400 }` (100–1000). The owner funds the channel from the owner's address
+Header as above. Body: `{ "amountCkb": 600 }` (100–1000, and at least the hub's auto-accept minimum + 100 CKB reserve: 500 for bottle today; below that → 400 `below_hub_minimum`). The owner funds the channel from the owner's address
 (`open_channel_with_external_funding` → owner signs → `submit_signed_funding_tx`); Ava's node never holds that money
 outside the channel, and the channel's `shutdown_script` is the owner's lock.
 
