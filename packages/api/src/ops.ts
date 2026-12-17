@@ -6,6 +6,9 @@
 //   node dist/ops.js open-hub-channel <node> <ckb>           node-funded public channel to bottle
 //   node dist/ops.js rebalance <provider> <ckb>              provider keysends back to Ava to free inbound liquidity
 //   node dist/ops.js pending | abandon <node> <channelId>    list / drop channels that never finished opening
+//   node dist/ops.js kai-reset                               before a film take: Kai returns his credits to Maya (keysend via
+//                                                            Scout → bottle → Ava); the routing-fee dust left over goes to Scout
+//                                                            over their direct channel (no fee), so Kai shows exactly 0 CKB
 // No command prints a secret.
 
 import { writeFileSync, existsSync } from "node:fs";
@@ -18,6 +21,9 @@ import { getBudget, initBudget, openBudget } from "./flows/budget.js";
 import { ownerLock } from "./owner.js";
 import { waitPayment } from "./flows/payments.js";
 import { db, recordOnchain } from "./db.js";
+import { kaiWallet, returnCredits } from "./flows/credits.js";
+import { invalidateChannels } from "./channels.js";
+import { CONFIG } from "./config.js";
 
 function writer(id: AgentId): FiberClient {
   if (id === "ava") return avaOwner;
@@ -105,8 +111,44 @@ async function main() {
       console.log(`${p} → ava keysend ${ckb} CKB: ${done.payment.status} in ${done.ms} ms, hash ${sent.payment_hash}, fee ${money(hexToBig(done.payment.fee)).ckb}`);
       return;
     }
+    case "kai-reset": {
+      for (const id of AGENT_IDS) await loadIdentity(id);
+      await initBudget({ watch: false });
+      invalidateChannels();
+      let w = await kaiWallet();
+      console.log(`kai has ${w.spendableCkb} CKB`);
+      if (w.spendableCkb >= 1) {
+        const r = await returnCredits();
+        console.log(`kai → ava keysend ${r.returnedCkb} CKB in ${r.ms} ms, fee ${r.feeCkb}, hash ${r.paymentHash}, route ${r.route}`);
+      }
+      // the node updates the channel a moment after the payment; then send the dust to Kai's peer directly
+      for (let i = 0; i < 20; i++) {
+        await new Promise((res) => setTimeout(res, 300));
+        invalidateChannels();
+        w = await kaiWallet();
+        if (w.inFlightCkb === 0) break;
+      }
+      const dust = BigInt(w.spendableShannons);
+      if (dust > 0n) {
+        const peer = CONFIG.kaiPeer;
+        const t0 = performance.now();
+        const sent = await kaiClient.sendPayment({ target_pubkey: identity(peer).pubkey, amount: bigToHex(dust), keysend: true });
+        const done = await waitPayment(kaiClient, sent.payment_hash, ["Success", "Failed"], t0);
+        console.log(`kai → ${peer} keysend ${money(dust).ckb} CKB dust (direct, no fee): ${done.payment.status} in ${done.ms} ms, hash ${sent.payment_hash}`);
+        if (done.payment.status !== "Success") throw new Error(`dust keysend failed: ${done.payment.failed_error ?? "unknown"}`);
+      }
+      for (let i = 0; i < 20; i++) {
+        await new Promise((res) => setTimeout(res, 300));
+        invalidateChannels();
+        w = await kaiWallet();
+        if (w.spendableCkb === 0) break;
+      }
+      console.log(`kai now has ${w.spendableCkb} CKB`);
+      if (w.spendableCkb !== 0) throw new Error("Kai is not at 0 CKB yet; run kai-reset again in a few seconds");
+      return;
+    }
     default:
-      console.log("commands: biscuit-keygen | status | pending | open-budget | close-channel | abandon | open-hub-channel | rebalance");
+      console.log("commands: biscuit-keygen | status | pending | open-budget | close-channel | abandon | open-hub-channel | rebalance | kai-reset");
   }
 }
 
