@@ -49,6 +49,15 @@ CREATE TABLE IF NOT EXISTS onchain (
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
+// columns added after the first deploy
+for (const sql of ["ALTER TABLE budget_channels ADD COLUMN owner_lock TEXT", "ALTER TABLE budget_channels ADD COLUMN owner_kind TEXT"]) {
+  try {
+    db.exec(sql);
+  } catch {
+    /* already there */
+  }
+}
+
 export function nowIso(): string {
   return new Date().toISOString();
 }

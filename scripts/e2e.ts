@@ -67,7 +67,7 @@ async function main() {
   await step("nodes online", async () => {
     const ids: Record<string, string> = {};
     for (const id of AGENT_IDS) ids[id] = (await loadIdentity(id)).pubkey;
-    await initBudget();
+    await initBudget({ watch: false }); // the API server process runs the budget watcher
     const b = await getBudget();
     assert(b.status === "active", `budget is ${b.status}`);
     return { pubkeys: ids, budget: { channelId: b.channelId, spendableCkb: b.spendableCkb, fundedBy: b.fundedBy }, owner: await ownerAddress() };
@@ -197,8 +197,10 @@ async function main() {
   // --- Optional: owner-funded throwaway channel, closed to the owner ---
   if (REVOKE) {
     let channelId = "";
+    let lock: Awaited<ReturnType<typeof openOwnerFundedChannel>>["ownerLock"] | null = null;
     await step("owner funds a channel (external funding)", async () => {
       const r = await openOwnerFundedChannel(500);
+      lock = r.ownerLock;
       channelId = r.channelId;
       const t0 = Date.now();
       for (;;) {
@@ -212,7 +214,7 @@ async function main() {
     });
     if (channelId) {
       await step("revoke: close to the owner's address", async () => {
-        const r = await closeToOwner(channelId, 90_000);
+        const r = await closeToOwner(channelId, lock!, 90_000);
         assert(r.closeTx, "no close tx within 90 s");
         return r;
       });

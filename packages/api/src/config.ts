@@ -55,6 +55,9 @@ export const CONFIG = {
   chatPerIpPer10Min: num("XORV_CHAT_PER_IP_PER_10MIN", 12),
   chatPerDay: num("XORV_CHAT_PER_DAY", 400),
   requestsPerIpPerMin: num("XORV_REQ_PER_IP_PER_MIN", 120),
+  faucetPerDay: num("XORV_FAUCET_PER_DAY", 30),
+  faucetPerAddressS: num("XORV_FAUCET_PER_ADDRESS_S", 3600),
+  faucetUrl: env("XORV_FAUCET_URL", "https://faucet-api.nervos.org/claim_events"),
   // Hold invoices: a held payment lasts at most min(invoice expiry, final TLC expiry). Keep both short so a job's money
   // can never be stuck long: invoice expiry 15 min, final_expiry_delta 160 min (the minimum fnn 0.10.1 release accepts).
   jobInvoiceExpiryS: num("XORV_JOB_INVOICE_EXPIRY_S", 900),

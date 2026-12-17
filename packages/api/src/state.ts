@@ -9,8 +9,7 @@ import { avaView, identity, loadIdentity, viewClient } from "./nodes.js";
 import { rawChannels, viewChannel, type ChannelView } from "./channels.js";
 import { getBudget, limits, spentTodayShannons } from "./flows/budget.js";
 import { listPayments } from "./flows/payments.js";
-import { ownerAddress, ownerLock } from "./owner.js";
-import { cellsCapacityCkb } from "./ckb/chain.js";
+import { addressToScript, cellsCapacityCkb } from "./ckb/chain.js";
 
 let capCache: { at: number; map: Map<string, bigint> } | null = null;
 
@@ -41,11 +40,12 @@ async function capacities(): Promise<Map<string, bigint>> {
   return map;
 }
 
-let ownerCapCache: { at: number; ckb: number | null } | null = null;
-async function ownerOnchain(): Promise<number | null> {
-  if (ownerCapCache && Date.now() - ownerCapCache.at < 15_000) return ownerCapCache.ckb;
-  const ckb = await cellsCapacityCkb(await ownerLock()).catch(() => null);
-  ownerCapCache = { at: Date.now(), ckb };
+let ownerCapCache: { at: number; address: string; ckb: number | null } | null = null;
+async function ownerOnchain(address: string | null): Promise<number | null> {
+  if (!address) return null;
+  if (ownerCapCache && ownerCapCache.address === address && Date.now() - ownerCapCache.at < 15_000) return ownerCapCache.ckb;
+  const ckb = await cellsCapacityCkb(addressToScript(address)).catch(() => null);
+  ownerCapCache = { at: Date.now(), address, ckb };
   return ckb;
 }
 
@@ -84,15 +84,16 @@ export async function buildState() {
   if (stateCache && Date.now() - stateCache.at < 3000) return stateCache.value;
   const caps = await capacities().catch(() => new Map<string, bigint>());
   const nodes = await Promise.all(AGENT_IDS.map((id) => nodeView(id, caps)));
-  const addr = await ownerAddress().catch(() => null);
+  const budget = await getBudget();
+  const addr = budget.closeTo; // the owner of Ava's current budget channel (browser key or the operator's server key)
   const value = {
     network: "testnet",
     updatedAt: new Date().toISOString(),
     explorer: CONFIG.explorer,
     hub: { id: HUB.id, name: HUB.name, pubkey: HUB.pubkey, label: HUB.label },
     nodes,
-    owner: { address: addr, addressUrl: addr ? addressUrl(addr) : null, onchainCkb: await ownerOnchain() },
-    budget: await getBudget(),
+    owner: { kind: budget.ownerKind, address: addr, addressUrl: addr ? addressUrl(addr) : null, onchainCkb: await ownerOnchain(addr) },
+    budget,
     auth: auth.describe(),
     limits: {
       perJobCapCkb: limits().perJobCapCkb,
@@ -107,7 +108,7 @@ export async function buildState() {
 }
 
 export async function buildProof() {
-  const st = (await buildState()) as Awaited<ReturnType<typeof buildState>> & { nodes: Awaited<ReturnType<typeof nodeView>>[] };
+  const st = (await buildState()) as { nodes: Awaited<ReturnType<typeof nodeView>>[]; owner: { kind: string | null; address: string | null } };
   const payments = listPayments({ limit: 2000 }).filter((p) => p.kind !== "invoice");
   const onchain = (db.prepare("SELECT tx_hash, label, at FROM onchain ORDER BY at ASC").all() as { tx_hash: string; label: string; at: string }[]).map((r) => ({
     label: r.label,
@@ -131,13 +132,13 @@ export async function buildProof() {
   );
   const sum = (k: string) => payments.filter((p) => p.kind === k).length;
   const moved = payments.filter((p) => ["settled", "paid", "keysend"].includes(p.kind));
-  const addr = await ownerAddress().catch(() => null);
+  const addr = st.owner.address;
   return {
     network: "testnet",
     generatedAt: new Date().toISOString(),
     nodes: st.nodes.map((n) => ({ id: n.id, name: n.name, pubkey: n.pubkey, address: n.address, addressUrl: n.addressUrl })),
     hub: { id: HUB.id, pubkey: HUB.pubkey, label: HUB.label },
-    owner: { address: addr, addressUrl: addr ? addressUrl(addr) : null },
+    owner: { kind: st.owner.kind, address: addr, addressUrl: addr ? addressUrl(addr) : null },
     channels,
     onchain,
     payments: payments.map((p) => ({

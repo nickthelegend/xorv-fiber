@@ -17,7 +17,8 @@ Conventions:
 - **Agent ids:** `ava` (buyer), `scout`, `lexi`, `hazy` (providers), `bottle` (public testnet routing node, not ours).
 - **Errors:** non-2xx with `{"error": "human readable message", "code": "snake_case_code"}`.
 - **CORS:** `Access-Control-Allow-Origin` echoes the request origin for `http://localhost:*`, `http://127.0.0.1:*`,
-  `https://*.vercel.app` and the API's own host. Allowed headers: `content-type`, `authorization`.
+  `https://*.vercel.app` and the API's own host, on every route including the SSE streams (`/api/chat`, `/api/events`)
+  and `OPTIONS` preflights. Allowed headers: `content-type`, `authorization`. Other origins get no CORS headers.
 - **Rate limits (public demo):** `POST /api/chat` 12 messages per IP per 10 min and a global daily message cap;
   all other routes 120 requests per IP per minute. Over the limit: `429` with `{"error", "code": "rate_limited", "retryAfterS"}`.
   Spending is capped too: a per-job cap (soft, Ava's own rule) and a daily spend cap across all visitors; over the cap
@@ -179,8 +180,9 @@ The switchboard: every node and channel, the owner and the budget. Cached up to 
   "explorer": "https://testnet.explorer.nervos.org",
   "hub": { "id": "bottle", "name": "bottle", "pubkey": "02b6d4e3…", "label": "CkbaNode-1, public Fiber testnet node" },
   "nodes": [Node, Node, Node, Node],             // ava, scout, lexi, hazy
-  "owner": {
-    "address": "ckt1…",                          // the owner's CKB address: funds the budget, receives the leftover on revoke
+  "owner": {                                     // the owner of Ava's CURRENT budget channel
+    "kind": "browser",                           // browser (key only in the owner's browser) | server (operator key on the server)
+    "address": "ckt1…",                          // that owner's CKB address: funded the budget, receives the leftover on revoke
     "addressUrl": "https://testnet.explorer.nervos.org/address/ckt1…",
     "onchainCkb": 9599.99                        // live cell capacity at that address (null if the CKB RPC is down)
   },
@@ -195,7 +197,7 @@ The switchboard: every node and channel, the owner and the budget. Cached up to 
       { "holder": "switchboard", "scope": ["read(\"channels\")", "read(\"node\")", "read(\"peers\")", "read(\"payments\")", "read(\"graph\")"], "expiresAt": "…", "active": true }
     ]
   },
-  "limits": { "perJobCapCkb": 20, "dailyCapCkb": 150, "spentTodayCkb": 11.0, "chatPerIpPer10Min": 12 }
+  "limits": { "perJobCapCkb": 20, "dailyCapCkb": 150, "ceiling": { "perJobCapCkb": 20, "dailyCapCkb": 150 }, "spentTodayCkb": 11.0, "chatPerIpPer10Min": 12 }
 }
 ```
 
@@ -213,9 +215,12 @@ The switchboard: every node and channel, the owner and the budget. Cached up to 
   "dailyCapCkb": 150, "spentTodayCkb": 11.0,
   "fundingTx": "0x…", "fundingTxUrl": "…",
   "closeTx": null, "closeTxUrl": null,               // set after revoke
-  "closeTo": "ckt1…",                // where the leftover goes on close (the owner's address)
+  "closeTo": "ckt1…",                // where the leftover goes on close: the lock this channel was opened with (stored per channel)
+  "ownerKind": "browser",            // browser | server | null
+  "pendingExternal": null,           // or { channelId, ownerAddress, amountCkb, expiresAt } while a browser owner is signing
   "avaToken": { "active": true, "expiresAt": "…" },  // Ava's payment token; revoke stops it
-  "history": [ { "channelId": "0x…", "status": "revoked", "fundingTx": "0x…", "closeTx": "0x…", "openedAt": "…", "closedAt": "…" } ]
+  "history": [ { "channelId": "0x…", "status": "revoked", "ownerKind": "server", "closeTo": "ckt1…", "fundingTx": "0x…", "closeTx": "0x…", "openedAt": "…", "closedAt": "…" } ]
+  // history status also: failed (a browser-funded channel that never became ready)
 }
 ```
 
@@ -223,14 +228,28 @@ The switchboard: every node and channel, the owner and the budget. Cached up to 
 
 `Budget` (same as `state.budget`, uncached).
 
-### `POST /api/budget/revoke` (owner only)
+### `POST /api/budget/revoke` (owner token OR owner key proof)
 
-Header `Authorization: Bearer <XORV_OWNER_TOKEN>` (set on the server; the UI asks the owner to paste it once).
-Body (optional): `{ "channelId": "0x…" }` (defaults to the current budget channel).
+Two ways to authorise it:
+
+1. Operator: header `Authorization: Bearer <XORV_OWNER_TOKEN>`. Body optional: `{ "channelId": "0x…" }`.
+2. Browser owner (no token): prove you hold the key the channel was funded from.
+   ```jsonc
+   { "channelId": "0x…",                                   // optional, defaults to the current budget channel
+     "proof": {
+       "message": "xorv:revoke:<channelId lowercase>:<unix seconds>",   // exactly this; within 10 minutes of server time
+       "signature": "0x…",                                  // CKB secp256k1 message signature, 65 bytes:
+                                                            //   await signer.signMessageRaw(message)   (CCC SignerCkbPrivateKey)
+       "publicKey": "0x02…"                                 // signer.publicKey (33-byte compressed)
+     } }
+   ```
+   The server checks the signature (`ccc.verifyMessageCkbSecp256k1`) and that `blake160(publicKey)` equals the args of the
+   lock stored with that channel. Otherwise `401 bad_proof`. With neither a token nor a proof you get `401 unauthorized`.
 
 What it does, in order: stops issuing Ava's payment token and drops the current one (Ava can no longer call
-`send_payment` on her node), then `shutdown_channel` with `close_script` = the owner's lock, so the leftover lands at the
-owner's address on chain. Waits up to 60 s for the close transaction hash.
+`send_payment` on her node), cancels held jobs and stops subscriptions, then `shutdown_channel` with `close_script` = the
+lock **stored with that channel at open time** (never a server default), so the leftover lands at that owner's address
+on chain. Waits up to 60 s for the close transaction hash.
 
 `200`:
 ```jsonc
@@ -255,6 +274,92 @@ outside the channel, and the channel's `shutdown_script` is the owner's lock.
 
 `202`: `{ "channelId": "0x…", "status": "opening", "fundingTx": "0x…", "fundingTxUrl": "…", "openMs": 2300 }`
 The channel becomes `ChannelReady` about 60 s later (a `budget` event says so); Ava's token is reissued then.
+
+### Browser-held owner key (the server never sees it)
+
+The owner funds Ava's budget from a key that exists only in their browser. Flow:
+
+```
+new key in the browser (CCC)  →  POST /api/faucet {address}  →  poll GET /api/balance?address=…  (≈ 1–3 min)
+→ POST /api/budget/external/prepare {ownerLock, amountCkb}   →  sign in the browser
+→ POST /api/budget/external/submit {channelId, signedTx}      →  watch /api/events `budget` (≈ 60 s to ChannelReady)
+→ the new channel becomes Ava's budget; the previous budget channel is closed to its own owner
+→ revoke any time with a key proof (above): the leftover lands at the browser key's address
+```
+
+Browser sketch (CCC, `@ckb-ccc/core`):
+
+```ts
+const client = new ccc.ClientPublicTestnet();
+const signer = new ccc.SignerCkbPrivateKey(client, ccc.hexFrom(crypto.getRandomValues(new Uint8Array(32))));
+const { script } = await signer.getRecommendedAddressObj();
+const address = await signer.getRecommendedAddress();
+const ownerLock = { code_hash: script.codeHash, hash_type: script.hashType, args: script.args };
+const prep = await post("/api/budget/external/prepare", { ownerLock, amountCkb: 500 });
+const signed = await signer.signOnlyTransaction(ccc.Transaction.from(prep.unsignedTxCcc));
+await post("/api/budget/external/submit", { channelId: prep.channelId, signedTx: { witnesses: signed.witnesses.map(w => ccc.hexFrom(w)) } });
+```
+
+#### `POST /api/faucet`
+
+Body `{ "address": "ckt1…" }` (a testnet default-lock address). Claims 10,000 testnet CKB from the public Nervos faucet
+for it. Limits: 1 claim per address per hour, 3 per IP per hour, 30 per day for the whole demo.
+
+`200 { "address": "ckt1…", "amountCkb": 10000, "claimId": "710401" | null, "status": "pending" | null, "note": "…" }`
+Errors: `400 bad_address`, `429 rate_limited` (with `retryAfterS` for the IP limit), `429 faucet_daily_cap`, `502 faucet_error`.
+
+#### `GET /api/balance?address=ckt1…`
+
+`200 { "address": "ckt1…", "onchainCkb": 10000, "lock": { "code_hash", "hash_type", "args" } }` (live cell capacity, cached 5 s).
+
+#### `POST /api/budget/external/prepare`
+
+No token. Body: `{ "ownerLock": { "code_hash": "0x9bd7e06f…3cce8", "hash_type": "type", "args": "0x<20 bytes>" }, "amountCkb": 500 }`
+(camelCase `codeHash`/`hashType` also accepted, or `{ "ownerAddress": "ckt1…" }` instead of `ownerLock`).
+`amountCkb` 100–1000 and at least bottle's minimum + reserve (500 today). The owner address needs `amountCkb + 62` CKB.
+
+Ava's node calls `open_channel_with_external_funding` with `funding_lock_script` = `shutdown_script` = `ownerLock`.
+Only one owner can be signing at a time; a prepared tx expires after 280 s (fnn aborts at 300 s).
+
+`200`:
+```jsonc
+{
+  "channelId": "0x…",
+  "amountCkb": 500,
+  "ownerLock": { "code_hash": "0x9bd7…", "hash_type": "type", "args": "0x…" },
+  "ownerAddress": "ckt1…",
+  "expiresAt": "…", "expiresInS": 280,
+  "txHash": "0x…",                       // must not change: only witnesses may be filled in
+  "unsignedTx": { /* fnn snake_case CKB tx, owner's 65-byte witness placeholder already in place */ },
+  "unsignedTxCcc": { /* the same tx as CCC TransactionLike (camelCase); ccc.Transaction.from(unsignedTxCcc) */ },
+  "sign": {
+    "scheme": "secp256k1_blake160_sighash_all",
+    "message": "0x…",                    // the 32-byte sighash; sign it directly (no extra hashing) for a raw signature
+    "witnessIndex": 0,                   // put the 65-byte r|s|v signature into WitnessArgs.lock of witnesses[witnessIndex]
+    "ownerInputs": [0],                  // inputs locked by ownerLock
+    "howTo": "…"
+  },
+  "prepareMs": 3900
+}
+```
+Errors: `400 bad_owner_lock` (not a secp256k1_blake160 lock: fnn accepts only that as a close script), `400 bad_amount`,
+`400 below_hub_minimum`, `400 insufficient_funds`, `409 prepare_pending` (someone else is signing), `409 budget_opening`,
+`429 rate_limited` (6 per IP per 10 min).
+
+#### `POST /api/budget/external/submit`
+
+Body: `{ "channelId": "0x…", "signedTx": { "witnesses": ["0x…", …] } }`. `signedTx` may also be the whole signed tx
+(CCC camelCase or fnn snake_case); then its hash must equal `txHash` from prepare. The server takes the prepared tx and
+fills in only the witnesses, checks that `witnesses[witnessIndex]` carries a non-zero 65-byte lock, and calls
+`submit_signed_funding_tx`. It stores `ownerLock` with the channel; revoke will close to it.
+
+`202 { "channelId": "0x…", "status": "opening", "ownerAddress": "ckt1…", "fundingTx": "0x…", "fundingTxUrl": "…", "submitMs": 120, "note": "…" }`
+
+Errors: `410 prepare_expired`, `400 wrong_channel`, `400 tx_changed` (anything but witnesses differs), `400 unsigned`.
+
+When the channel reaches `ChannelReady` (about 60 s; a `budget` event goes out), it becomes Ava's budget
+(`ownerKind: "browser"`, `closeTo` = the browser address), Ava's payment token is reissued, and the previous budget
+channel is closed to its own stored owner lock.
 
 ### `GET /api/providers`
 

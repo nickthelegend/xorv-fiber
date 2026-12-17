@@ -95,7 +95,7 @@ async function main() {
     case "rebalance": {
       const [p, ckb] = args as [ProviderId, string];
       for (const id of AGENT_IDS) await loadIdentity(id);
-      await initBudget();
+      await initBudget({ watch: false });
       const amount = ckbToShannons(Number(ckb));
       const t0 = performance.now();
       const sent = await providerClient[p].sendPayment({ target_pubkey: identity("ava").pubkey, amount: bigToHex(amount), keysend: true });

@@ -10,7 +10,8 @@ import { chat, type ChatEvent } from "./agents/ava.js";
 import { getJob, listJobs } from "./flows/jobs.js";
 import { listPayments } from "./flows/payments.js";
 import { listSubscriptions } from "./flows/subscriptions.js";
-import { GuardError, getBudget, openBudget, revokeBudget, setLimits, waitCommitted } from "./flows/budget.js";
+import { GuardError, getBudget, openBudget, prepareExternal, revokeBudget, setLimits, submitExternal, verifyRevokeProof, waitCommitted } from "./flows/budget.js";
+import { balance, claimFaucet } from "./faucet.js";
 import { viewClient } from "./nodes.js";
 import { db, recordOnchain } from "./db.js";
 
@@ -208,10 +209,32 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     return;
   }
 
+  if (req.method === "GET" && path === "/api/balance") return json(res, 200, await balance(url.searchParams.get("address")));
+  if (req.method === "POST" && path === "/api/faucet") {
+    const wait = limited(`faucet:${ip}`, 3, 3600_000);
+    if (wait !== null) return fail(res, 429, "rate_limited", "faucet limit: 3 claims per IP per hour", { retryAfterS: wait });
+    return json(res, 200, await claimFaucet(await readBody(req)));
+  }
+  if (req.method === "POST" && path === "/api/budget/external/prepare") {
+    const wait = limited(`prepare:${ip}`, 6, 10 * 60_000);
+    if (wait !== null) return fail(res, 429, "rate_limited", "prepare limit: 6 per IP per 10 minutes", { retryAfterS: wait });
+    return json(res, 200, await prepareExternal(await readBody(req, 16_000)));
+  }
+  if (req.method === "POST" && path === "/api/budget/external/submit") {
+    stateCacheBust();
+    return json(res, 202, await submitExternal(await readBody(req, 256_000)));
+  }
+
   if (req.method === "POST" && path === "/api/budget/revoke") {
-    if (!ownerOk(req)) return fail(res, 401, "unauthorized", "owner token required (Authorization: Bearer …)");
     const body = await readBody(req);
-    const r = await revokeBudget(typeof body.channelId === "string" ? body.channelId : undefined);
+    let channelId = typeof body.channelId === "string" ? body.channelId.toLowerCase() : undefined;
+    if (!ownerOk(req)) {
+      // a browser owner proves they hold the key the channel was funded from
+      if (!body.proof) return fail(res, 401, "unauthorized", "owner token (Authorization: Bearer …) or an owner key proof {proof: {message, signature, publicKey}} is required");
+      channelId = verifyRevokeProof(channelId, body.proof);
+    }
+    stateCacheBust();
+    const r = await revokeBudget(channelId);
     if (r.closeTx) {
       const closeTx = r.closeTx;
       void waitCommitted(closeTx).then(async (s) => {
@@ -237,10 +260,23 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   return fail(res, 404, "not_found", `no route ${req.method} ${path}`);
 }
 
+const GUARD_STATUS: Record<string, number> = {
+  not_found: 404,
+  bad_proof: 401,
+  unauthorized: 401,
+  rate_limited: 429,
+  faucet_daily_cap: 429,
+  prepare_pending: 409,
+  budget_opening: 409,
+  budget_exists: 409,
+  prepare_expired: 410,
+  faucet_error: 502,
+};
+
 export function startServer(): void {
   const server = createServer((req, res) => {
     route(req, res).catch((e: Error) => {
-      const status = e instanceof GuardError ? (e.code === "not_found" ? 404 : 400) : 500;
+      const status = e instanceof GuardError ? (GUARD_STATUS[e.code] ?? 400) : 500;
       const code = e instanceof GuardError ? e.code : "server_error";
       if (status === 500) console.error(`${req.method} ${req.url}:`, e.message);
       if (!res.headersSent) fail(res, status, code, e.message);

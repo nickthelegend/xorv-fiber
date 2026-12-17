@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 
 const entryPoints = { server: "src/main.ts", ops: "src/ops.ts" };
 if (existsSync("../../scripts/e2e.ts")) entryPoints.e2e = "../../scripts/e2e.ts";
+if (existsSync("../../scripts/e2e-external.ts")) entryPoints["e2e-external"] = "../../scripts/e2e-external.ts";
 
 await build({
   entryPoints,
