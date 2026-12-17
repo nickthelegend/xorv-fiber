@@ -166,6 +166,11 @@ async function oneTick(id: string, tick: number): Promise<void> {
 async function loop(id: string): Promise<void> {
   const sub = row(id);
   for (let tick = sub.updates + 1; tick <= sub.max_updates; tick++) {
+    // every update after the first waits one interval (update 1 is paid when the watch starts)
+    if (tick > 1) {
+      const until = Date.now() + sub.interval_s * 1000;
+      while (Date.now() < until && !stopFlags.has(id)) await sleep(250);
+    }
     if (stopFlags.has(id)) break;
     try {
       await oneTick(id, tick);
@@ -173,10 +178,6 @@ async function loop(id: string): Promise<void> {
       db.prepare("UPDATE subscriptions SET status = 'stopped', error = ?, updated_at = ? WHERE id = ?").run((e as Error).message, nowIso(), id);
       publish(id);
       return;
-    }
-    if (tick < sub.max_updates) {
-      const until = Date.now() + sub.interval_s * 1000;
-      while (Date.now() < until && !stopFlags.has(id)) await sleep(250);
     }
   }
   db.prepare("UPDATE subscriptions SET status = 'stopped', updated_at = ? WHERE id = ?").run(nowIso(), id);
