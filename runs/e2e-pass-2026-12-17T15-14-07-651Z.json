@@ -1,0 +1,660 @@
+{
+ "ok": false,
+ "startedAt": "2026-12-17T15:14:07.651Z",
+ "finishedAt": "2026-12-17T15:14:55.721Z",
+ "url": "https://en.wikipedia.org/wiki/Lightning_Network",
+ "steps": [
+  {
+   "name": "nodes online, Kai's channel ready",
+   "ok": true,
+   "ms": 89,
+   "detail": {
+    "pubkeys": {
+     "ava": "02a7b5f6160c2d96190657b4948ea57031de6991c1af2a4789f4b19ec01fa59559",
+     "scout": "021b5a4e26cb2ca0180367cc81b086f22e9f7f989694cf79df6d14a90f6ae800a2",
+     "lexi": "0295b32edf5f340c91cfdd57dc760e719596fc187b13923b68f03070ee567a47df",
+     "hazy": "02fb43cccc62fb4f7d101cdff8ec143cd7d8044480805dc875cd4723bb4b027f3e",
+     "kai": "03dd6a64d719f421a2ddd8e2c0dc0e8f4e73912e2dac4cd24eec05c81ce1e2488b"
+    },
+    "budget": {
+     "channelId": "0xf3c43a7c90e7a405c73426e29ed47c87573452580b362a2522abecc7946a7b73",
+     "spendableCkb": 417.83692
+    },
+    "kai": {
+     "channelId": "0xce612ef5e8d15cd5fe7ff78d5628a687b286b0e883040b643be3c91bd7606ae5",
+     "openedBy": "scout",
+     "fundingTx": "0x26f2faace5719e0d34127ff7cc9272336d1d34defcdbe186b85fa24a5e333f4f",
+     "spendableCkb": 54.971986,
+     "canReceiveCkb": 345.028014
+    }
+   }
+  },
+  {
+   "name": "reset: Kai returns anything left from an earlier run",
+   "ok": true,
+   "ms": 1677,
+   "detail": {
+    "kaiCreditsBefore": 54.971986,
+    "returned": {
+     "paymentHash": "0xd017c3238a91f69e63c909df1fef1649dcdbad87560d942618035e0674d7057f",
+     "returnedCkb": 54.83503729,
+     "feeCkb": 0.10972492,
+     "ms": 1435,
+     "route": "kai → scout → bottle → ava",
+     "kaiCreditsCkb": 0.02722379
+    }
+   }
+  },
+  {
+   "name": "Kai at 0 CKB refuses a job (out_of_credits)",
+   "ok": true,
+   "ms": 3,
+   "detail": {
+    "kaiCreditsCkb": 0.02722379,
+    "code": "out_of_credits",
+    "message": "Kai is out of credits: 0.02722379 CKB to spend, and this needs 3 CKB plus fees. Ben can ask Maya for credits (ask_for_credits)."
+   }
+  },
+  {
+   "name": "Kai asks Maya for 40 CKB: his node issues a Fiber invoice",
+   "ok": true,
+   "ms": 12,
+   "detail": {
+    "requestId": "cr_Ztfi88Iy",
+    "paymentHash": "0xded3437b0d820a7b740ce5d1e729e3df86fe3782ae4543aff9c640e66d974f57",
+    "invoice": "fibt40000000001paqt7sxzn5kgfw0pnm6vkhdpj…",
+    "invoiceMs": 3,
+    "invoiceStatus": "Open"
+   }
+  },
+  {
+   "name": "Ava gives the credits from Maya's budget (gift)",
+   "ok": true,
+   "ms": 2656,
+   "detail": {
+    "requestId": "cr_Ztfi88Iy",
+    "status": "paid",
+    "paymentHash": "0xded3437b0d820a7b740ce5d1e729e3df86fe3782ae4543aff9c640e66d974f57",
+    "amountCkb": 40,
+    "feeCkb": 0.08004,
+    "ms": 2181,
+    "route": "ava → bottle → scout → kai",
+    "kaiCreditsCkb": 40.02722379,
+    "avaSpendableCkb": 432.59191729,
+    "invoiceStatus": "Paid",
+    "payerStatus": "Success",
+    "avaSpendableBefore": 472.67195729,
+    "kaiCreditsAfter": 40.02722379,
+    "spentTodayBefore": 202,
+    "spentTodayAfter": 242
+   }
+  },
+  {
+   "name": "Kai hires Hazy: held, verifier FAILS, cancelled, refunded",
+   "ok": true,
+   "ms": 8082,
+   "detail": {
+    "jobId": "job_n-8yN3sr",
+    "provider": "hazy",
+    "paymentHash": "0xa148c40b22cf4da4fdf84d0dab4c5ba2b8748adb7fd23cd63491c6ef1467ec1a",
+    "route": "kai → scout → bottle → hazy",
+    "heldMs": 671,
+    "workMs": 6495,
+    "verify": {
+     "pass": false,
+     "reasons": [
+      "3 of 5 quotes not found in the fetched page"
+     ],
+     "checks": [
+      {
+       "name": "schema",
+       "pass": true,
+       "detail": "title, summary, 5 facts, 4 links"
+      },
+      {
+       "name": "quotes_on_page",
+       "pass": false,
+       "detail": "3 of 5 quotes not found in the fetched page"
+      },
+      {
+       "name": "bounds",
+       "pass": true,
+       "detail": "5 facts (3–8), quotes 12–300 chars, summary 460 chars"
+      },
+      {
+       "name": "links_on_page",
+       "pass": true,
+       "detail": "4 of 4 links appear on the page"
+      }
+     ]
+    },
+    "outcome": {
+     "jobId": "job_n-8yN3sr",
+     "status": "cancelled",
+     "paymentHash": "0xa148c40b22cf4da4fdf84d0dab4c5ba2b8748adb7fd23cd63491c6ef1467ec1a",
+     "cancelMs": 855,
+     "refundedCkb": 3,
+     "failedError": "InvoiceCancelled",
+     "reason": "verification failed"
+    },
+    "invoiceStatus": "Cancelled",
+    "payerStatus": "Failed",
+    "kaiCreditsBefore": 40.02722379,
+    "kaiCreditsAfter": 40.02722379
+   }
+  },
+  {
+   "name": "Kai hires Scout over their direct channel: held, PASS, settled",
+   "ok": true,
+   "ms": 6777,
+   "detail": {
+    "jobId": "job_-1cd0ZvZ",
+    "provider": "scout",
+    "paymentHash": "0x268caca4518edb256ec54509374db23edb9d144b9ce71ec4f114e12324cd1f2a",
+    "route": "kai → scout",
+    "heldMs": 85,
+    "workMs": 4215,
+    "verify": {
+     "pass": true,
+     "reasons": [],
+     "checks": [
+      {
+       "name": "schema",
+       "pass": true,
+       "detail": "title, summary, 7 facts, 5 links"
+      },
+      {
+       "name": "quotes_on_page",
+       "pass": true,
+       "detail": "all 7 quotes found in the fetched page"
+      },
+      {
+       "name": "bounds",
+       "pass": true,
+       "detail": "7 facts (3–8), quotes 12–300 chars, summary 379 chars"
+      },
+      {
+       "name": "links_on_page",
+       "pass": true,
+       "detail": "5 of 5 links appear on the page"
+      }
+     ]
+    },
+    "outcome": {
+     "jobId": "job_-1cd0ZvZ",
+     "status": "settled",
+     "paymentHash": "0x268caca4518edb256ec54509374db23edb9d144b9ce71ec4f114e12324cd1f2a",
+     "preimage": "0x0e034c51ea227cd59a26bc12dd8e723b4a5095d56343b6e528ce2216097b7ed0",
+     "preimageMatches": true,
+     "settleMs": 28,
+     "feeCkb": 0,
+     "paidCkb": 8
+    },
+    "invoiceStatus": "Paid",
+    "payerStatus": "Success",
+    "kaiCreditsBefore": 40.02722379,
+    "kaiCreditsAfter": 32.02722379
+   }
+  },
+  {
+   "name": "Kai hires Lexi through bottle: held, PASS, settled",
+   "ok": true,
+   "ms": 7168,
+   "detail": {
+    "jobId": "job_4Zt_8_wq",
+    "provider": "lexi",
+    "paymentHash": "0x01ba61c5e3c3d41e764a0cc22a30e2e724df9e4cf1df50d11a3fcce177a5d16a",
+    "route": "kai → scout → bottle → lexi",
+    "heldMs": 648,
+    "workMs": 3893,
+    "verify": {
+     "pass": true,
+     "reasons": [],
+     "checks": [
+      {
+       "name": "schema",
+       "pass": true,
+       "detail": "translation and back-translation present"
+      },
+      {
+       "name": "bounds",
+       "pass": true,
+       "detail": "length ratio 0.93 (0.2–4)"
+      },
+      {
+       "name": "target_script",
+       "pass": true,
+       "detail": "Hindi script present"
+      }
+     ]
+    },
+    "outcome": {
+     "jobId": "job_4Zt_8_wq",
+     "status": "settled",
+     "paymentHash": "0x01ba61c5e3c3d41e764a0cc22a30e2e724df9e4cf1df50d11a3fcce177a5d16a",
+     "preimage": "0xee6732fca1824c3a8a200e8cbb48c21f8b9519190fdfaf259c3040ef3808f417",
+     "preimageMatches": true,
+     "settleMs": 818,
+     "feeCkb": 0.010005,
+     "paidCkb": 5
+    },
+    "invoiceStatus": "Paid",
+    "payerStatus": "Success",
+    "kaiCreditsBefore": 32.02722379,
+    "kaiCreditsAfter": 27.01721879
+   }
+  },
+  {
+   "name": "Maya's watch passed on to Ben: ticks paid by Ava, received by Kai",
+   "ok": true,
+   "ms": 11986,
+   "detail": {
+    "subscriptionId": "sub_5SSVgL3K",
+    "passedAt": "2026-12-17T15:14:36.824Z",
+    "ticks": [
+     {
+      "tick": 1,
+      "payer": "ava",
+      "recipient": "ava",
+      "paymentHash": "0x6ec14770bda7503ccdad3fa4f876f82d9ea4a4aedb5a903dcb84c4ec7ac6cbaa",
+      "ms": 1056,
+      "feeCkb": 0.001,
+      "at": "2026-12-17T15:14:36.822Z"
+     },
+     {
+      "tick": 2,
+      "payer": "ava",
+      "recipient": "kai",
+      "paymentHash": "0x7227b43c44c005405f462da0ab940d350548ac8f365df4b40f3d23df5b5e5d0a",
+      "ms": 4535,
+      "feeCkb": 0.001,
+      "at": "2026-12-17T15:14:41.492Z"
+     },
+     {
+      "tick": 3,
+      "payer": "ava",
+      "recipient": "kai",
+      "paymentHash": "0x1dfbea97528f8d44cf88d3ad9793762c2227dd98b0f2856f4e64b77b8a8abd25",
+      "ms": 1019,
+      "feeCkb": 0.001,
+      "at": "2026-12-17T15:14:45.863Z"
+     }
+    ],
+    "routes": [
+     "ava → bottle → scout",
+     "ava → bottle → scout",
+     "ava → bottle → scout"
+    ]
+   }
+  },
+  {
+   "name": "Ben takes over: next ticks paid by Kai from his credits",
+   "ok": true,
+   "ms": 9598,
+   "detail": {
+    "subscriptionId": "sub_5SSVgL3K",
+    "takenOverAt": "2026-12-17T15:14:46.109Z",
+    "updates": 6,
+    "ticks": [
+     {
+      "tick": 1,
+      "payer": "ava",
+      "recipient": "ava",
+      "paymentHash": "0x6ec14770bda7503ccdad3fa4f876f82d9ea4a4aedb5a903dcb84c4ec7ac6cbaa",
+      "ms": 1056,
+      "feeCkb": 0.001,
+      "at": "2026-12-17T15:14:36.822Z"
+     },
+     {
+      "tick": 2,
+      "payer": "ava",
+      "recipient": "kai",
+      "paymentHash": "0x7227b43c44c005405f462da0ab940d350548ac8f365df4b40f3d23df5b5e5d0a",
+      "ms": 4535,
+      "feeCkb": 0.001,
+      "at": "2026-12-17T15:14:41.492Z"
+     },
+     {
+      "tick": 3,
+      "payer": "ava",
+      "recipient": "kai",
+      "paymentHash": "0x1dfbea97528f8d44cf88d3ad9793762c2227dd98b0f2856f4e64b77b8a8abd25",
+      "ms": 1019,
+      "feeCkb": 0.001,
+      "at": "2026-12-17T15:14:45.863Z"
+     },
+     {
+      "tick": 4,
+      "payer": "kai",
+      "recipient": "kai",
+      "paymentHash": "0x546bc7387a398a98bcd7a5e35c9bcda3706b9952334e4b9cfc72095932f6ead4",
+      "ms": 82,
+      "feeCkb": 0,
+      "at": "2026-12-17T15:14:49.302Z"
+     },
+     {
+      "tick": 5,
+      "payer": "kai",
+      "recipient": "kai",
+      "paymentHash": "0x5d40130ac3b4ebb868bb260e3eff85f98579bf52da70406e9323a0312640847c",
+      "ms": 77,
+      "feeCkb": 0,
+      "at": "2026-12-17T15:14:52.499Z"
+     },
+     {
+      "tick": 6,
+      "payer": "kai",
+      "recipient": "kai",
+      "paymentHash": "0xef212a255ef7925273f34debfe0b338b7262fbb2a25d7afe4fb2542f0f93ac2d",
+      "ms": 79,
+      "feeCkb": 0,
+      "at": "2026-12-17T15:14:55.699Z"
+     }
+    ],
+    "kaiTickRoutes": [
+     "kai → scout",
+     "kai → scout",
+     "kai → scout"
+    ],
+    "error": null
+   }
+  },
+  {
+   "name": "Kai returns what is left to Maya (keysend into her budget channel)",
+   "ok": false,
+   "ms": 17,
+   "detail": {},
+   "error": "kai.send_payment: Send payment error: Failed to build route, PathFind error: no path found"
+  }
+ ],
+ "payments": [
+  {
+   "kind": "keysend",
+   "flow": "return",
+   "from": "kai",
+   "to": "ava",
+   "amountCkb": 54.83503729,
+   "feeCkb": 0.10972492,
+   "latencyMs": 1435,
+   "paymentHash": "0xd017c3238a91f69e63c909df1fef1649dcdbad87560d942618035e0674d7057f",
+   "route": "kai → scout → bottle → ava",
+   "jobId": null,
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:09.189Z"
+  },
+  {
+   "kind": "invoice",
+   "flow": "gift",
+   "from": "ava",
+   "to": "kai",
+   "amountCkb": 40,
+   "feeCkb": 0,
+   "latencyMs": 3,
+   "paymentHash": "0xded3437b0d820a7b740ce5d1e729e3df86fe3782ae4543aff9c640e66d974f57",
+   "route": "ava → bottle → scout → kai",
+   "jobId": null,
+   "subscriptionId": null,
+   "requestId": "cr_Ztfi88Iy",
+   "error": null,
+   "at": "2026-12-17T15:14:09.429Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "gift",
+   "from": "ava",
+   "to": "kai",
+   "amountCkb": 40,
+   "feeCkb": 0.08004,
+   "latencyMs": 2181,
+   "paymentHash": "0xded3437b0d820a7b740ce5d1e729e3df86fe3782ae4543aff9c640e66d974f57",
+   "route": "ava → bottle → scout → kai",
+   "jobId": null,
+   "subscriptionId": null,
+   "requestId": "cr_Ztfi88Iy",
+   "error": null,
+   "at": "2026-12-17T15:14:11.633Z"
+  },
+  {
+   "kind": "invoice",
+   "flow": "job",
+   "from": "kai",
+   "to": "hazy",
+   "amountCkb": 3,
+   "feeCkb": 0,
+   "latencyMs": 3,
+   "paymentHash": "0xa148c40b22cf4da4fdf84d0dab4c5ba2b8748adb7fd23cd63491c6ef1467ec1a",
+   "route": "kai → scout → bottle → hazy",
+   "jobId": "job_n-8yN3sr",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:12.106Z"
+  },
+  {
+   "kind": "held",
+   "flow": "job",
+   "from": "kai",
+   "to": "hazy",
+   "amountCkb": 3,
+   "feeCkb": 0.006003,
+   "latencyMs": 671,
+   "paymentHash": "0xa148c40b22cf4da4fdf84d0dab4c5ba2b8748adb7fd23cd63491c6ef1467ec1a",
+   "route": "kai → scout → bottle → hazy",
+   "jobId": "job_n-8yN3sr",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:12.798Z"
+  },
+  {
+   "kind": "cancelled",
+   "flow": "job",
+   "from": "kai",
+   "to": "hazy",
+   "amountCkb": 3,
+   "feeCkb": 0,
+   "latencyMs": 855,
+   "paymentHash": "0xa148c40b22cf4da4fdf84d0dab4c5ba2b8748adb7fd23cd63491c6ef1467ec1a",
+   "route": "kai → scout → bottle → hazy",
+   "jobId": "job_n-8yN3sr",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": "InvoiceCancelled",
+   "at": "2026-12-17T15:14:20.165Z"
+  },
+  {
+   "kind": "invoice",
+   "flow": "job",
+   "from": "kai",
+   "to": "scout",
+   "amountCkb": 8,
+   "feeCkb": 0,
+   "latencyMs": 2,
+   "paymentHash": "0x268caca4518edb256ec54509374db23edb9d144b9ce71ec4f114e12324cd1f2a",
+   "route": "kai → scout",
+   "jobId": "job_-1cd0ZvZ",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:20.184Z"
+  },
+  {
+   "kind": "held",
+   "flow": "job",
+   "from": "kai",
+   "to": "scout",
+   "amountCkb": 8,
+   "feeCkb": 0,
+   "latencyMs": 85,
+   "paymentHash": "0x268caca4518edb256ec54509374db23edb9d144b9ce71ec4f114e12324cd1f2a",
+   "route": "kai → scout",
+   "jobId": "job_-1cd0ZvZ",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:20.276Z"
+  },
+  {
+   "kind": "settled",
+   "flow": "job",
+   "from": "kai",
+   "to": "scout",
+   "amountCkb": 8,
+   "feeCkb": 0,
+   "latencyMs": 28,
+   "paymentHash": "0x268caca4518edb256ec54509374db23edb9d144b9ce71ec4f114e12324cd1f2a",
+   "route": "kai → scout",
+   "jobId": "job_-1cd0ZvZ",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:26.741Z"
+  },
+  {
+   "kind": "invoice",
+   "flow": "job",
+   "from": "kai",
+   "to": "lexi",
+   "amountCkb": 5,
+   "feeCkb": 0,
+   "latencyMs": 1,
+   "paymentHash": "0x01ba61c5e3c3d41e764a0cc22a30e2e724df9e4cf1df50d11a3fcce177a5d16a",
+   "route": "kai → scout → bottle → lexi",
+   "jobId": "job_4Zt_8_wq",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:26.958Z"
+  },
+  {
+   "kind": "held",
+   "flow": "job",
+   "from": "kai",
+   "to": "lexi",
+   "amountCkb": 5,
+   "feeCkb": 0.010005,
+   "latencyMs": 648,
+   "paymentHash": "0x01ba61c5e3c3d41e764a0cc22a30e2e724df9e4cf1df50d11a3fcce177a5d16a",
+   "route": "kai → scout → bottle → lexi",
+   "jobId": "job_4Zt_8_wq",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:27.613Z"
+  },
+  {
+   "kind": "settled",
+   "flow": "job",
+   "from": "kai",
+   "to": "lexi",
+   "amountCkb": 5,
+   "feeCkb": 0.010005,
+   "latencyMs": 818,
+   "paymentHash": "0x01ba61c5e3c3d41e764a0cc22a30e2e724df9e4cf1df50d11a3fcce177a5d16a",
+   "route": "kai → scout → bottle → lexi",
+   "jobId": "job_4Zt_8_wq",
+   "subscriptionId": null,
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:33.901Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "subscription",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0.001,
+   "latencyMs": 1056,
+   "paymentHash": "0x6ec14770bda7503ccdad3fa4f876f82d9ea4a4aedb5a903dcb84c4ec7ac6cbaa",
+   "route": "ava → bottle → scout",
+   "jobId": null,
+   "subscriptionId": "sub_5SSVgL3K",
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:36.820Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "subscription",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0.001,
+   "latencyMs": 4535,
+   "paymentHash": "0x7227b43c44c005405f462da0ab940d350548ac8f365df4b40f3d23df5b5e5d0a",
+   "route": "ava → bottle → scout",
+   "jobId": null,
+   "subscriptionId": "sub_5SSVgL3K",
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:41.489Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "subscription",
+   "from": "ava",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0.001,
+   "latencyMs": 1019,
+   "paymentHash": "0x1dfbea97528f8d44cf88d3ad9793762c2227dd98b0f2856f4e64b77b8a8abd25",
+   "route": "ava → bottle → scout",
+   "jobId": null,
+   "subscriptionId": "sub_5SSVgL3K",
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:45.860Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "subscription",
+   "from": "kai",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0,
+   "latencyMs": 82,
+   "paymentHash": "0x546bc7387a398a98bcd7a5e35c9bcda3706b9952334e4b9cfc72095932f6ead4",
+   "route": "kai → scout",
+   "jobId": null,
+   "subscriptionId": "sub_5SSVgL3K",
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:49.301Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "subscription",
+   "from": "kai",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0,
+   "latencyMs": 77,
+   "paymentHash": "0x5d40130ac3b4ebb868bb260e3eff85f98579bf52da70406e9323a0312640847c",
+   "route": "kai → scout",
+   "jobId": null,
+   "subscriptionId": "sub_5SSVgL3K",
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:52.497Z"
+  },
+  {
+   "kind": "paid",
+   "flow": "subscription",
+   "from": "kai",
+   "to": "scout",
+   "amountCkb": 1,
+   "feeCkb": 0,
+   "latencyMs": 79,
+   "paymentHash": "0xef212a255ef7925273f34debfe0b338b7262fbb2a25d7afe4fb2542f0f93ac2d",
+   "route": "kai → scout",
+   "jobId": null,
+   "subscriptionId": "sub_5SSVgL3K",
+   "requestId": null,
+   "error": null,
+   "at": "2026-12-17T15:14:55.698Z"
+  }
+ ]
+}
