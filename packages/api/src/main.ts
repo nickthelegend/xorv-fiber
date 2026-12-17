@@ -6,6 +6,7 @@ import { cancelAllHeld, startJobReaper } from "./flows/jobs.js";
 import { stopAllSubscriptions } from "./flows/subscriptions.js";
 import { seedCatalog } from "./flows/buy.js";
 import { startServer } from "./server.js";
+import { warmSnapshots } from "./state.js";
 import { ownerAddress } from "./owner.js";
 
 async function main(): Promise<void> {
@@ -30,6 +31,7 @@ async function main(): Promise<void> {
   await initBudget().catch((e) => console.error("budget init:", (e as Error).message));
   startJobReaper();
   startServer();
+  warmSnapshots();
   void seedCatalog();
 }
 
