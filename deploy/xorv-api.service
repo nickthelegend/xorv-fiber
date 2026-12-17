@@ -1,0 +1,19 @@
+[Unit]
+Description=xorv-api (Xorv on Fiber backend)
+After=network-online.target docker.service hk-fiber-a.service hk-fiber-b.service hk-fiber-c.service hk-fiber-d.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/hk/xorv-fiber/app/packages/api
+# .env: XORV_* settings and the owner token (generated on the server). anthropic.env: ANTHROPIC_API_KEY. Both 0600.
+EnvironmentFile=/opt/hk/xorv-fiber/.env
+EnvironmentFile=/opt/hk/xorv-fiber/secrets/anthropic.env
+ExecStart=/opt/hk/xorv-fiber/runtime/node/bin/node --experimental-wasm-modules --disable-warning=ExperimentalWarning dist/server.js
+Restart=always
+RestartSec=5
+MemoryMax=400M
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

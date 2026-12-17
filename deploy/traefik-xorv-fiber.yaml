@@ -1,0 +1,24 @@
+# Coolify Traefik file provider: /data/coolify/proxy/dynamic/xorv-fiber.yaml
+# xorv-api runs natively (systemd) on the coolify bridge gateway 10.0.1.1:8790 so it can reach the fnn RPC on 127.0.0.1.
+http:
+  routers:
+    hk-xorv-fiber:
+      rule: "Host(`xorv-fiber.201-18-198-162.sslip.io`)"
+      entryPoints: [https]
+      tls: {certResolver: letsencrypt}
+      service: hk-xorv-fiber
+    hk-xorv-fiber-http:
+      rule: "Host(`xorv-fiber.201-18-198-162.sslip.io`)"
+      entryPoints: [http]
+      middlewares: [hk-xorv-fiber-https]
+      service: hk-xorv-fiber
+  middlewares:
+    hk-xorv-fiber-https:
+      redirectScheme: {scheme: https}
+  services:
+    hk-xorv-fiber:
+      loadBalancer:
+        servers:
+          - url: "http://10.0.1.1:8790"
+        responseForwarding:
+          flushInterval: "-1"
