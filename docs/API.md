@@ -347,7 +347,7 @@ then arrives in a `budget` event and in `GET /api/budget/:channelId` (`closeTx`,
 
 ### `POST /api/budget/limits` (owner only)
 
-Header as above. Body: `{ "perJobCapCkb": 5 }` and/or `{ "dailyCapCkb": 50 }`. The owner can lower a cap, or raise it back, at run time. The server config is the ceiling (20 CKB per job and 150 CKB per day on the public demo). `200 { "perJobCapCkb", "dailyCapCkb", "ceiling": { "perJobCapCkb", "dailyCapCkb" } }`, and a `budget` event goes out. Out-of-range values → `400 bad_limit`. A job above the per-job cap is refused by `get_quote`/`open_job` with `over_job_cap`, before any invoice exists.
+Header as above. Body: `{ "perJobCapCkb": 5 }` and/or `{ "dailyCapCkb": 50 }`. The owner can lower a cap, or raise it back, at run time. The server config is the ceiling (20 CKB per job and 600 CKB per day on the public demo). `200 { "perJobCapCkb", "dailyCapCkb", "ceiling": { "perJobCapCkb", "dailyCapCkb" } }`, and a `budget` event goes out. Out-of-range values → `400 bad_limit`. A job above the per-job cap is refused by `get_quote`/`open_job` with `over_job_cap`, before any invoice exists.
 
 ### `POST /api/budget/open` (owner only)
 
