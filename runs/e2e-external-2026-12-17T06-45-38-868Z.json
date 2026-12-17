@@ -1,0 +1,114 @@
+{
+ "ok": false,
+ "startedAt": "2026-12-17T06:45:38.868Z",
+ "finishedAt": "2026-12-17T06:49:49.010Z",
+ "ownerAddress": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv2ys95ruj7fv265ykfp5p9zgpgjc7x63quwtkqp",
+ "steps": [
+  {
+   "name": "faucet funds the fresh address",
+   "ok": true,
+   "ms": 52358,
+   "detail": {
+    "claimId": "710360",
+    "arrivedAfterS": 51,
+    "balanceCkb": 10000,
+    "secondClaim": "rate_limited"
+   }
+  },
+  {
+   "name": "prepare: Ava's node builds the funding tx for the owner's lock",
+   "ok": true,
+   "ms": 4142,
+   "detail": {
+    "channelId": "0x0b08e07eb5a9c0136a23717224bbf3e891ba8414a4bfff1da922855deda834b1",
+    "txHash": "0x4f5220fb3c84cb3d237d95fe76e466fd6f738c11a9fff905f20fa52990f22a92",
+    "signMessage": "0x410c6260ee11c2596d4dce4ba6d519f059176567c1614782c6afde5c6e96a3c3",
+    "witnessIndex": 0,
+    "ownerInputs": [
+     0
+    ],
+    "prepareMs": 3622,
+    "previousBudget": {
+     "channelId": "0x538a4a967259df4a15dafc4ddc33a1b3aafbd0e0e8fb64ca7736aaf0df32da96",
+     "ownerKind": "server"
+    },
+    "refused": {
+     "badLock": "bad_owner_lock",
+     "below500": "below_hub_minimum"
+    }
+   }
+  },
+  {
+   "name": "submit refuses a tampered tx and an unsigned tx",
+   "ok": true,
+   "ms": 9,
+   "detail": {
+    "tampered": "tx_changed",
+    "unsigned": "unsigned"
+   }
+  },
+  {
+   "name": "owner signs in-process (CCC) and submits",
+   "ok": true,
+   "ms": 373,
+   "detail": {
+    "channelId": "0x0b08e07eb5a9c0136a23717224bbf3e891ba8414a4bfff1da922855deda834b1",
+    "fundingTx": "0x4f5220fb3c84cb3d237d95fe76e466fd6f738c11a9fff905f20fa52990f22a92",
+    "submitMs": 3
+   }
+  },
+  {
+   "name": "handover: the new channel becomes Ava's budget",
+   "ok": true,
+   "ms": 54370,
+   "detail": {
+    "ownerBalanceAfterFunding": 9499.99999536,
+    "readyAfterMs": 54180,
+    "spendableCkb": 400,
+    "previousChannel": "0x538a4a967259df4a15dafc4ddc33a1b3aafbd0e0e8fb64ca7736aaf0df32da96",
+    "previousState": "ShuttingDown"
+   }
+  },
+  {
+   "name": "Ava pays a Scout job through the browser-funded channel",
+   "ok": true,
+   "ms": 9018,
+   "detail": {
+    "jobId": "job_b0CyfUKA",
+    "paymentHash": "0x05e199af79d0c79a0d27996c175f5666e35d918149fd38668ec2e1aac38063d7",
+    "heldMs": 609,
+    "settleMs": 481,
+    "channelBalanceBefore": 400,
+    "channelBalanceAfter": 391.992,
+    "spentFromThisChannel": 8.008
+   }
+  },
+  {
+   "name": "revoke signed by the owner key (no owner token)",
+   "ok": false,
+   "ms": 60190,
+   "detail": {},
+   "error": "revoke 200 {\"channelId\":\"0x0b08e07eb5a9c0136a23717224bbf3e891ba8414a4bfff1da922855deda834b1\",\"closeTo\":\"ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv2ys95ruj7fv265ykfp5p9zgpgjc7x63quwtkqp\",\"closeTx\":null,\"closeTxUrl\":null,\"leftoverCkb\":391.992,\"toOwnerCkb\":null,\"shutdownMs\":4,\"closeTxMs\":null,\"status\":\"closing\",\"tokenRevokedAt\":\"2026-12-17T06:47:39.267Z\"}"
+  },
+  {
+   "name": "restore the operator's budget channel",
+   "ok": true,
+   "ms": 68875,
+   "detail": {
+    "channelId": "0xa774a326e170e111af9678f9f6326a03fe64e45fd079e0a71f02935effefd7a3",
+    "fundingTx": "0x52ae9d8299ffdd18e9a4fca1287ab5001ac3a9ca0057d8ac2804f2dedb05ac43",
+    "ownerKind": "server"
+   }
+  },
+  {
+   "name": "sweep the test key's CKB to the operator (nothing stranded)",
+   "ok": true,
+   "ms": 699,
+   "detail": {
+    "sweepTx": "0x6b841f3b0987b723ae6cef1be31ef5687393a1418ac2af6400710b631ea8b82b",
+    "amountCkb": 9991.99191028,
+    "to": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqvmenf878c5r4autd54vz3xhcjvvtw6y8q0fu40c"
+   }
+  }
+ ]
+}

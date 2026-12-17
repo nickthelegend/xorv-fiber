@@ -1,0 +1,138 @@
+{
+ "ok": true,
+ "startedAt": "2026-12-17T06:50:16.681Z",
+ "finishedAt": "2026-12-17T06:54:28.423Z",
+ "ownerAddress": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqdk5r5vhr9appa3rkzugqtappg6jmcetfcruxhs2",
+ "steps": [
+  {
+   "name": "faucet funds the fresh address",
+   "ok": true,
+   "ms": 42154,
+   "detail": {
+    "claimId": "710363",
+    "arrivedAfterS": 41,
+    "balanceCkb": 10000,
+    "secondClaim": "rate_limited"
+   }
+  },
+  {
+   "name": "prepare: Ava's node builds the funding tx for the owner's lock",
+   "ok": true,
+   "ms": 3707,
+   "detail": {
+    "channelId": "0xcd4ba33ab4d6afa765f33a545f4e3189b05b7b7b3226accc0ad03bd38e295e89",
+    "txHash": "0x7f962bccdaaa2476cae9be866c00876cfc57e5a5fa759bf679b57afd22114ba7",
+    "signMessage": "0x123029544ccc29637e6f00e98f01b8d56faf7cd6da74e29c1833b6e8fead17bb",
+    "witnessIndex": 0,
+    "ownerInputs": [
+     0
+    ],
+    "prepareMs": 3039,
+    "previousBudget": {
+     "channelId": "0xa774a326e170e111af9678f9f6326a03fe64e45fd079e0a71f02935effefd7a3",
+     "ownerKind": "server"
+    },
+    "refused": {
+     "badLock": "bad_owner_lock",
+     "below500": "below_hub_minimum"
+    }
+   }
+  },
+  {
+   "name": "submit refuses a tampered tx and an unsigned tx",
+   "ok": true,
+   "ms": 37,
+   "detail": {
+    "tampered": "tx_changed",
+    "unsigned": "unsigned"
+   }
+  },
+  {
+   "name": "owner signs in-process (CCC) and submits",
+   "ok": true,
+   "ms": 491,
+   "detail": {
+    "channelId": "0xcd4ba33ab4d6afa765f33a545f4e3189b05b7b7b3226accc0ad03bd38e295e89",
+    "fundingTx": "0x7f962bccdaaa2476cae9be866c00876cfc57e5a5fa759bf679b57afd22114ba7",
+    "submitMs": 8
+   }
+  },
+  {
+   "name": "handover: the new channel becomes Ava's budget",
+   "ok": true,
+   "ms": 60467,
+   "detail": {
+    "ownerBalanceAfterFunding": 9499.99999536,
+    "readyAfterMs": 60283,
+    "spendableCkb": 400,
+    "previousChannel": "0xa774a326e170e111af9678f9f6326a03fe64e45fd079e0a71f02935effefd7a3",
+    "previousState": "ShuttingDown"
+   }
+  },
+  {
+   "name": "Ava pays a Scout job through the browser-funded channel",
+   "ok": true,
+   "ms": 11792,
+   "detail": {
+    "jobId": "job_vVib3QDS",
+    "paymentHash": "0xd71054201f3ef5e3352c3a4525493b4a4210e1bfa89808c857efc61ebf15143b",
+    "heldMs": 559,
+    "settleMs": 404,
+    "channelBalanceBefore": 400,
+    "channelBalanceAfter": 391.992,
+    "spentFromThisChannel": 8.008
+   }
+  },
+  {
+   "name": "revoke signed by the owner key (no owner token)",
+   "ok": true,
+   "ms": 72306,
+   "detail": {
+    "closeTx": "0x1fa762b9d229ab35a98f12ce272ad20a6f75a549c8853fd75f63ba274b42b75b",
+    "closeTxFromApi": null,
+    "closeTo": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqdk5r5vhr9appa3rkzugqtappg6jmcetfcruxhs2",
+    "leftoverCkb": 391.992,
+    "toOwnerCkb": null,
+    "closeTxMs": null,
+    "refused": {
+     "noAuth": "unauthorized",
+     "strangerKey": "bad_proof"
+    }
+   }
+  },
+  {
+   "name": "leftover landed at the owner key's address on chain",
+   "ok": true,
+   "ms": 5479,
+   "detail": {
+    "closeTx": "0x1fa762b9d229ab35a98f12ce272ad20a6f75a549c8853fd75f63ba274b42b75b",
+    "status": "committed",
+    "toOwnerCkb": 491.99199472,
+    "reportedByApi": null,
+    "ownerBalanceBefore": 9499.99999536,
+    "ownerBalanceAfter": 9991.99199008,
+    "committedAfterS": 5
+   }
+  },
+  {
+   "name": "restore the operator's budget channel",
+   "ok": true,
+   "ms": 54538,
+   "detail": {
+    "channelId": "0xd93e4fb923096444a6706043f201566c6f2bf23eab63837128a2b0baf84ed234",
+    "fundingTx": "0x050f84cc34807b75ffec577af072def4c80b70782b4d8d849fbca4d2c5224ffa",
+    "ownerKind": "server"
+   }
+  },
+  {
+   "name": "sweep the test key's CKB to the operator (nothing stranded)",
+   "ok": true,
+   "ms": 680,
+   "detail": {
+    "sweepTx": "0x815bd7485ea76b34187d120abcc9dead2f426d6215b15500997258afb555d0d1",
+    "amountCkb": 9991.99191028,
+    "to": "ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqvmenf878c5r4autd54vz3xhcjvvtw6y8q0fu40c"
+   }
+  }
+ ]
+}

@@ -64,6 +64,41 @@ These ran on `https://xorv-fiber.201-18-198-162.sslip.io`, with the owner token 
 - Guardrail: `POST /api/budget/limits {"perJobCapCkb":5}` (owner token), then chat "Hire Scout to get the key facts from https://en.wikipedia.org/wiki/Payment_channel, verified." Ava's `get_quote` came back `withinCaps: false` ("8 CKB is above the per-job cap of 5 CKB set by the owner"), and she told the owner instead of paying. No invoice was created. The cap was restored to 20 afterwards. Values above the server ceiling (e.g. 50) → `400 bad_limit`.
 - `GET /api/events?since=40` replays the payment events after id 40, then streams live ones.
 
+## Browser-held owner key (`scripts/e2e-external.ts`)
+
+Proves that an owner can fund and revoke Ava's budget with a key the server never sees. The script makes a fresh
+secp256k1 key in memory (never written or printed). It drives the running API over HTTP for every owner step, signs
+locally with CCC (`SignerCkbPrivateKey`), and checks the chain.
+
+```sh
+XORV_API_URL=http://10.0.1.1:8790 /opt/hk/xorv-fiber/app/deploy/vps-run.sh e2e-external
+```
+
+| Run | Result | Notes |
+| --- | --- | --- |
+| `e2e-external-2026-12-17T06-40-27-534Z` | FAIL 8/10 | Two check bugs, no flow bugs. The job's balance check read the channel before fnn removed the fulfilled TLC; the close paid 491.992 CKB = 400 − 8.008 + 100 reserve − fee, so the job did go through the new channel. The leftover check took its "before" balance after the close had already committed. Fixed: poll the balance after settling, and take "before" right after funding. |
+| `e2e-external-2026-12-17T06-45-38-868Z` | FAIL 8/9 | Bottle took longer than the API's 60 s wait for the cooperative close, so revoke returned `closeTx: null` (allowed by the contract). The server recorded the close later (`0x5b2f0b3e…`). Fixed: the script now follows the channel until the close tx appears. That run's sweep went out before the close landed, so about 492 test CKB stayed at its throwaway address. |
+| `e2e-external-2026-12-17T06-50-16-681Z` | **PASS 10/10** | below |
+
+Run 3, step by step (owner address `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqdk5r5vhr9appa3rkzugqtappg6jmcetfcruxhs2`):
+
+| Step | Result |
+| --- | --- |
+| `POST /api/faucet` | claim 710363; 10,000 CKB arrived after 41 s. A second claim for the same address → `429 rate_limited` |
+| `POST /api/budget/external/prepare` | channel `0xcd4ba33a…5e89`, tx hash `0x7f962bcc…4ba7`, sighash message + witness 0 + owner input 0, in 3.0 s. A bad lock → `400 bad_owner_lock`; 300 CKB → `400 below_hub_minimum` |
+| `POST …/submit` with a tampered output / unsigned witnesses | `400 tx_changed` / `400 unsigned` |
+| sign in-process (CCC) + `POST …/submit` | accepted in 8 ms. Funding tx [`0x7f962bccdaaa2476cae9be866c00876cfc57e5a5fa759bf679b57afd22114ba7`](https://testnet.explorer.nervos.org/transaction/0x7f962bccdaaa2476cae9be866c00876cfc57e5a5fa759bf679b57afd22114ba7), which is the same hash as prepared |
+| handover | ChannelReady after 60 s and the channel became Ava's budget (`ownerKind: browser`, 400 CKB spendable). The previous operator channel `0xa774a326…` went to ShuttingDown, closing to its own (operator) lock |
+| Scout job through the new channel | payment `0xd71054201f3ef5e3352c3a4525493b4a4210e1bfa89808c857efc61ebf15143b`: held 559 ms, settled 404 ms. The channel went 400 → 391.992 CKB (8.008 = price + fee) |
+| revoke without auth / with a stranger's signature | `401 unauthorized` / `401 bad_proof` |
+| revoke signed by the owner key (`xorv:revoke:<channelId>:<unix>`) | `closeTo` = the key's address. Close tx [`0x1fa762b9d229ab35a98f12ce272ad20a6f75a549c8853fd75f63ba274b42b75b`](https://testnet.explorer.nervos.org/transaction/0x1fa762b9d229ab35a98f12ce272ad20a6f75a549c8853fd75f63ba274b42b75b) came after the API's 60 s wait, so the script followed the channel for it |
+| leftover on chain | close tx committed; 491.99199472 CKB went to the key's lock, and its balance went 9,499.99999536 → 9,991.99199008 |
+| restore operator budget | channel `0xd93e4fb9…d234`, funding tx `0x050f84cc34807b75ffec577af072def4c80b70782b4d8d849fbca4d2c5224ffa` |
+| sweep | the key's 9,991.99 CKB went to the operator address in tx `0x815bd7485ea76b34187d120abcc9dead2f426d6215b15500997258afb555d0d1`, so nothing is stranded |
+
+CORS was checked on the public host: `/api/state`, the `/api/events` stream and the `OPTIONS /api/chat` preflight echo
+`https://*.vercel.app`, `http://localhost:*` and `http://127.0.0.1:*` origins, and send no CORS header for other origins.
+
 ## Checks you can repeat
 
 ```sh

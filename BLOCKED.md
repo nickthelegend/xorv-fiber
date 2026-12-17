@@ -8,6 +8,5 @@
 
 ## Not blocked, not built yet
 
-- **Owner signs in the browser.** Today the owner's key is on the server (0600, never printed). Moving the external-funding signature into the owner's browser wallet (CCC) means the server never holds the owner's money.
 - **fnn pubsub.** The switchboard polls (`/api/events` is fed by the API's own payment records). Push events from fnn need `pubsub` in `enabled_modules`.
 - **Web app** (`/`, `/app`, `/jobs/:id`, `/proof`): built separately against `docs/API.md`.
