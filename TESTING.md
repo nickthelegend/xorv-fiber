@@ -96,6 +96,52 @@ Run 3, step by step (owner address `ckt1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr
 | restore operator budget | channel `0xd93e4fb9…d234`, funding tx `0x050f84cc34807b75ffec577af072def4c80b70782b4d8d849fbca4d2c5224ffa` |
 | sweep | the key's 9,991.99 CKB went to the operator address in tx `0x815bd7485ea76b34187d120abcc9dead2f426d6215b15500997258afb555d0d1`, so nothing is stranded |
 
+### Ava is never left without a budget (auto-restore, 15-minute visitor budgets)
+
+After a live visitor revoked their wallet budget, Ava had no budget left. Now the server restores one by itself:
+whenever the live budget ends (any revoke, a visitor budget expiring, or the channel closing for any reason) and no
+visitor's channel is about to take over, the operator's key opens a new 600 CKB budget. `budget` events carry
+`restore.state` (`restoring` → `ready`). A visitor's budget lasts 15 minutes from submit (`expiresAt` in the submit
+response); then the server closes it back to the visitor's key and restores the operator budget.
+
+```sh
+deploy/vps-run.sh e2e-external            # fund → pay → revoke → automatic restore → facts route
+deploy/vps-run.sh e2e-external --expiry   # + a second budget nobody revokes: closed at expiresAt, restore again
+```
+
+| Run | Result | Notes |
+| --- | --- | --- |
+| `e2e-external-2026-12-17T07-25-11-678Z` (`--expiry`) | FAIL 10/13 | Every server behaviour worked; the 3 failures were in the script. It read the job's payment hash before declaring it, so the job step and the facts step failed even though the job paid (`0x411bd873…36a3`, which `jobsPaid` reports). The restore check gave the `ready` event only 1.5 s; the watcher publishes it on its next 5 s pass. Fixed: the script declares the hash first and waits up to 30 s, and the API now reports `ready` as soon as the restored channel is active. |
+| `e2e-external-2026-12-17T07-44-45-598Z` | **PASS 11/11** | fund → pay → revoke → automatic restore → facts route, below |
+
+Run 5, step by step (owner key `ckt1qzda0cr0…cn93tcn`, made in memory and swept afterwards):
+
+| Step | Result |
+| --- | --- |
+| faucet | claim 710369; 10,000 CKB after 41 s. Second claim → `429 rate_limited` |
+| prepare / refusals | channel `0x753f0ef7…7ec6`; bad lock → `bad_owner_lock`, 300 CKB → `below_hub_minimum`; tampered → `tx_changed`, unsigned → `unsigned` |
+| sign (CCC) + submit | funding tx [`0x4500757d…ca01`](https://testnet.explorer.nervos.org/transaction/0x4500757dfaeb1cd345dfae254fb7b7ab7521ba94077cd52b010bb5b903e7ca01) = the prepared hash; `expiresAt` 08:00:33 = `openedAt` + 15 min |
+| handover | ready after 99 s; the operator budget `0xd44cdb7f…` went to ShuttingDown (closing to the operator) |
+| Scout job | payment `0x8bf5ce3c4436ab23ea1b84545f9b1f9e5e100695726687011ecdcdc37311acce`: held 520 ms, settled 449 ms; channel 400 → 391.992 |
+| revoke by key proof | no auth → `401 unauthorized`, stranger key → `401 bad_proof`; owner key → close tx [`0xb2beda06…a70f`](https://testnet.explorer.nervos.org/transaction/0xb2beda06191e89c15b3ac93f4b82ea10d9058a20fd31363825fd7e994fd3a70f) in 52.7 s |
+| leftover on chain | committed; 491.99199472 CKB to the key (9,499.99 → 9,991.99) |
+| **automatic restore** | 1 s after the revoke, the `budget` event showed `restore: restoring`. At 07:47:29 the server had opened operator budget `0xf3c43a7c…7b73`, funding tx [`0xdcbce5cf…4792`](https://testnet.explorer.nervos.org/transaction/0xdcbce5cfac3deb23cbf9e9032449fb7a720b22de5c4092cd923db6ac04694792), `openedReason: auto_restore`. It was `active` with `restore: ready` at 07:49:01. Nobody called `/api/budget/open` |
+| `GET /api/budget/0x753f0ef7…` | `openedReason: browser_fund`, `openedAt` 07:45:33, `readyAt` 07:47:10, `expiresAt` 08:00:33, `revokedAt` 07:47:25, `revokeReason: browser_revoke`, `jobsPaid: {count: 1, totalCkb: 8, lastPaymentHash: 0x8bf5ce3c…}`, `closeTx` = the close above. An unknown channel → `404` |
+| sweep | 9,991.99 CKB back to the operator in [`0xddcb2f1d…943e`](https://testnet.explorer.nervos.org/transaction/0xddcb2f1deee40a1ac822a7856d25f814ad42d7c06dec7d1614c50ac86719943e) |
+
+Run 4 (`--expiry`), the automatic parts (owner key `ckt1qzda0cr0…ny`, made in memory and swept afterwards):
+
+| Step | Result |
+| --- | --- |
+| fund + handover | funding tx [`0x7861f622…0de5`](https://testnet.explorer.nervos.org/transaction/0x7861f622531ede75ff9b5ae5d107c161571d6a485b5c8023859dab7fcdd70de5); ready 42 s later; submit returned `expiresAt` = `openedAt` + 15 min |
+| revoke by key proof | close tx [`0x9dc60abe…07b8`](https://testnet.explorer.nervos.org/transaction/0x9dc60abe85493078d0eea9697a839335c33b123ed84aeafb1c1e575738d307b8) (in 29.6 s), committed; 491.99199472 CKB to the key |
+| automatic restore | 5 s after the revoke the server opened operator budget `0xa9c8f2e3…03d3` (funding [`0x9ed672e8…ae68`](https://testnet.explorer.nervos.org/transaction/0x9ed672e8367c752814c63cb6686d630e113dd692d639587db6b3fe813e9fae68)); it was ready 40 s later. Nobody called `/api/budget/open` |
+| facts route | `GET /api/budget/0xf9a31957…` → `openedReason: browser_fund`, `readyAt`, `expiresAt`, `revokedAt`, `revokeReason: browser_revoke`, `jobsPaid: {count: 1, totalCkb: 8, lastPaymentHash: 0x411bd873…}`, `closeTx` = the close above |
+| second budget, never revoked | funding tx [`0x7ad7adab…8a61`](https://testnet.explorer.nervos.org/transaction/0x7ad7adab0ba07dfa056913c52d1713d3454adad3724c85b4c91a9dfec3f88a61), `expiresAt` 07:42:34.8 |
+| auto-expiry | the server closed it at 07:42:37.1 (2 s after `expiresAt`, `revokeReason: expired`). Close tx [`0xc6c5adbf…19a2`](https://testnet.explorer.nervos.org/transaction/0xc6c5adbfbf7985715a331533bf3a89739b7b08424797d002f023089ba6b319a2) committed: 499.99999472 CKB to the key (9,491.99 → 9,991.99) |
+| restore after expiry | operator budget `0xd44cdb7f…1936` (funding [`0xf425fa9f…bc89`](https://testnet.explorer.nervos.org/transaction/0xf425fa9fb32e08b47c864230e8961ed30676f8b757f8cf6640923d4e79fcbc89)) opened at 07:42:46, 9 s after the expiry close started, and ready at 07:43:57; events `restoring` → `ready` |
+| sweep | 9,991.99 CKB back to the operator in [`0x27ca015c…0037`](https://testnet.explorer.nervos.org/transaction/0x27ca015ccfed00d7670323b2ef65e217c84e369b5432c073530cd6b725650037) |
+
 CORS was checked on the public host: `/api/state`, the `/api/events` stream and the `OPTIONS /api/chat` preflight echo
 `https://*.vercel.app`, `http://localhost:*` and `http://127.0.0.1:*` origins, and send no CORS header for other origins.
 

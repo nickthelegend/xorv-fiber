@@ -205,9 +205,10 @@ The switchboard: every node and channel, the owner and the budget. Cached up to 
 
 ```jsonc
 {
-  "status": "active",                // none | opening | active | closing | revoked
+  "status": "active",                // none | opening | active | closing | revoked | failed
   "channelId": "0x…",
   "fundedBy": "owner",               // owner (external funding from the owner's address) | node
+  "openedReason": "auto_restore",    // owner_open | auto_restore | browser_fund | null (adopted at first start)
   "fundingAmountCkb": 400,
   "spendableCkb": 298.5,             // Ava's local balance in the budget channel = the hard cap
   "inFlightCkb": 3,                  // held in hold invoices right now
@@ -218,21 +219,88 @@ The switchboard: every node and channel, the owner and the budget. Cached up to 
   "closeTo": "ckt1…",                // where the leftover goes on close: the lock this channel was opened with (stored per channel)
   "ownerKind": "browser",            // browser | server | null
   "pendingExternal": null,           // or { channelId, ownerAddress, amountCkb, expiresAt } while a browser owner is signing
+  // per-budget facts of the current budget (the same fields as BudgetFacts below):
+  "openedAt": "…", "readyAt": "…" | null, "expiresAt": "…" | null, "revokedAt": "…" | null,
+  "revokeReason": null, "closedAt": null, "jobsPaid": { "count": 1, "totalCkb": 8, "lastPaymentHash": "0x…", "lastKind": "settled", "lastAt": "…" },
+  "browserBudgetMinutes": 15,        // how long a visitor's browser-funded budget lasts
+  "restore": Restore,                // the automatic operator-budget restore (below)
   "avaToken": { "active": true, "expiresAt": "…" },  // Ava's payment token; revoke stops it
-  "history": [ { "channelId": "0x…", "status": "revoked", "ownerKind": "server", "closeTo": "ckt1…", "fundingTx": "0x…", "closeTx": "0x…", "openedAt": "…", "closedAt": "…" } ]
-  // history status also: failed (a browser-funded channel that never became ready)
+  "history": [ BudgetFacts, … ]      // newest first, 20 at most
 }
 ```
+
+### `BudgetFacts`
+
+Everything a reloaded UI needs to redraw one budget's stepper. In `Budget.history[]` and from `GET /api/budget/:channelId`.
+
+```jsonc
+{
+  "channelId": "0x…",
+  "status": "revoked",               // opening | active | closing | revoked | failed
+  "isCurrent": false,                // true = Ava's budget right now
+  "fundedBy": "owner",
+  "ownerKind": "browser",            // browser | server
+  "openedReason": "browser_fund",    // owner_open | auto_restore | browser_fund | null
+  "closeTo": "ckt1…",                // the owner lock stored with the channel; revoke and expiry close to it
+  "fundingAmountCkb": 500,
+  "fundingTx": "0x…", "fundingTxUrl": "…",
+  "openedAt": "…",                   // funding tx submitted
+  "readyAt": "…" | null,             // ChannelReady: Ava could pay from it from here
+  "expiresAt": "…" | null,           // browser budgets only: openedAt + 15 min; the server closes it to the owner then
+  "revokedAt": "…" | null,           // the close was asked for
+  "revokeReason": "browser_revoke",  // owner_revoke | browser_revoke | expired | handover | closed | null
+  "closeTx": "0x…" | null, "closeTxUrl": "…" | null,
+  "closedAt": "…" | null,            // channel Closed on chain
+  "jobsPaid": {                      // payments Ava made while this channel was her budget (job settles, buys, keysends)
+    "count": 1, "totalCkb": 8, "lastPaymentHash": "0x…", "lastKind": "settled", "lastAt": "…" }
+}
+```
+
+`revokeReason`: `owner_revoke` (operator token), `browser_revoke` (key proof), `expired` (the 15-minute box ran out),
+`handover` (a newer budget took over), `closed` (closed some other way, e.g. by the hub).
+
+### `Restore`
+
+Ava is never left without a budget. When the live budget ends (any revoke, a visitor budget expiring, or the channel
+closing for any reason) and no visitor's channel is about to take over, the server opens a new operator-funded budget
+(600 CKB) by itself. `budget` events on `/api/events` carry each step.
+
+```jsonc
+{
+  "state": "restoring",              // idle | restoring | ready | waiting_funds | failed | off
+  "message": "Restoring Ava's budget…",   // a ready-made banner line, null when idle
+  "reason": "browser_revoke",        // why the last budget ended (a revokeReason, or no_budget / open_failed / restart)
+  "channelId": "0x…" | null,         // the operator channel being opened (null in the first second)
+  "fundingTx": "0x…" | null,
+  "amountCkb": 600,
+  "startedAt": "…", "readyAt": "…" | null,
+  "error": null, "nextAttemptAt": null,   // set when failed / waiting_funds
+  "topUp": null,                     // { claimId, at } when the operator wallet was topped up from the faucet
+  "enabled": true
+}
+```
+
+UI: show `message` while `state` is `restoring` (≈ 60–90 s: funding tx, then ChannelReady), then `ready`.
+`waiting_funds`: the operator wallet was low; a faucet claim went out and the restore retries every 30 s.
+`failed`: retried with backoff (1, 2, 4 … 30 min); at most 6 automatic restores per hour. `off`: the operator revoked
+with `restore: false`. Restores are not started while a visitor's funded channel is still opening (it takes over instead).
 
 ### `GET /api/budget`
 
 `Budget` (same as `state.budget`, uncached).
 
+### `GET /api/budget/:channelId`
+
+`BudgetFacts` for one budget channel (current, waiting to take over, or long closed), with its live status, plus
+`spendableCkb` and `restore`. Keep the `channelId` from submit in `localStorage` and call this after a reload.
+`404 not_found` for a channel that was never one of Ava's budgets.
+
 ### `POST /api/budget/revoke` (owner token OR owner key proof)
 
 Two ways to authorise it:
 
-1. Operator: header `Authorization: Bearer <XORV_OWNER_TOKEN>`. Body optional: `{ "channelId": "0x…" }`.
+1. Operator: header `Authorization: Bearer <XORV_OWNER_TOKEN>`. Body optional: `{ "channelId": "0x…", "restore": false }`.
+   `restore: false` (operator only) switches the automatic restore off until the operator next calls `/api/budget/open`.
 2. Browser owner (no token): prove you hold the key the channel was funded from.
    ```jsonc
    { "channelId": "0x…",                                   // optional, defaults to the current budget channel
@@ -253,10 +321,18 @@ on chain. Waits up to 60 s for the close transaction hash.
 
 `200`:
 ```jsonc
-{ "channelId": "0x…", "status": "closing",          // closing | revoked
+{ "channelId": "0x…", "status": "closing",
+  "reason": "browser_revoke",        // owner_revoke | browser_revoke
+  "revokedAt": "…",
   "closeTo": "ckt1…", "closeTx": "0x…" | null, "closeTxUrl": "…" | null,
-  "leftoverCkb": 287.5, "toOwnerCkb": 387.49999472 | null, "tokenRevokedAt": "…", "shutdownMs": 1830, "closeTxMs": 41200 | null }
+  "leftoverCkb": 287.5, "toOwnerCkb": 387.49999472 | null, "tokenRevokedAt": "…", "shutdownMs": 1830, "closeTxMs": 41200 | null,
+  "autoRestore": true }              // the server will reopen an operator budget (see Restore)
 ```
+
+`closeTx` is `null` when the hub takes more than 60 s to co-sign the close (it happens with bottle). The close tx
+then arrives in a `budget` event and in `GET /api/budget/:channelId` (`closeTx`, then `status: "revoked"`).
+
+`409 budget_closing` if that channel is already closing or closed; `409 budget_opening` if it is not ready yet.
 
 `leftoverCkb` is Ava's spendable channel balance at close. `toOwnerCkb` is what the close tx actually pays to the owner's lock: that balance plus Ava's side's 100 CKB reserve, minus the close fee. It is read from the close tx, or `null` if the tx isn't readable yet.
 
@@ -353,7 +429,18 @@ Body: `{ "channelId": "0x…", "signedTx": { "witnesses": ["0x…", …] } }`. `
 fills in only the witnesses, checks that `witnesses[witnessIndex]` carries a non-zero 65-byte lock, and calls
 `submit_signed_funding_tx`. It stores `ownerLock` with the channel; revoke will close to it.
 
-`202 { "channelId": "0x…", "status": "opening", "ownerAddress": "ckt1…", "fundingTx": "0x…", "fundingTxUrl": "…", "submitMs": 120, "note": "…" }`
+```jsonc
+{ "channelId": "0x…", "status": "opening", "ownerAddress": "ckt1…", "fundingTx": "0x…", "fundingTxUrl": "…", "submitMs": 120,
+  "openedAt": "…",
+  "expiresAt": "…",                  // openedAt + 15 min: the server closes this budget back to your key then
+  "budgetMinutes": 15,
+  "note": "…" }                      // says the above in one sentence for the UI
+```
+
+A visitor's budget is a 15-minute demo budget. Revoke any time before `expiresAt`; otherwise at `expiresAt` the server
+closes it to the visitor's key (`revokeReason: "expired"`, leftover on chain at that address) and then restores the
+operator's budget (`Restore`), so the next visitor finds Ava with money. `prepare` also returns `budgetMinutes` and a
+`budgetNote` line so the UI can say this before the visitor signs.
 
 Errors: `410 prepare_expired`, `400 wrong_channel`, `400 tx_changed` (anything but witnesses differs), `400 unsigned`.
 
@@ -423,7 +510,7 @@ Live feed for the switchboard. Events:
 | `payment` | `PaymentEvent` |
 | `job` | `Job` |
 | `subscription` | `{ "subscriptionId", "provider", "url", "status": "running" \| "stopped", "updates", "paidCkb", "lastUpdate": { "tick", "changed", "title", "pageHash", "at" } }` |
-| `budget` | `Budget` (on open, ready, revoke, close tx seen, close tx committed) |
+| `budget` | `Budget` (on open, ready, revoke, expiry, close tx seen, close tx committed, and each `restore.state` change) |
 
 A comment line (`: ping`) every 20 s keeps proxies open. Query `?since=<id>` replays stored payment events after that id.
 
