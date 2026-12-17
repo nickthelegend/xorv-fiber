@@ -7,7 +7,7 @@ import { hexToBig } from "./fiber/amount.js";
 import { outpointKey } from "./fiber/client.js";
 import { avaView, identity, loadIdentity, viewClient } from "./nodes.js";
 import { rawChannels, viewChannel, type ChannelView } from "./channels.js";
-import { getBudget, spentTodayShannons } from "./flows/budget.js";
+import { getBudget, limits, spentTodayShannons } from "./flows/budget.js";
 import { listPayments } from "./flows/payments.js";
 import { ownerAddress, ownerLock } from "./owner.js";
 import { cellsCapacityCkb } from "./ckb/chain.js";
@@ -76,6 +76,9 @@ async function nodeView(id: AgentId, caps: Map<string, bigint>) {
 }
 
 let stateCache: { at: number; value: unknown } | null = null;
+export function stateCacheBust(): void {
+  stateCache = null;
+}
 
 export async function buildState() {
   if (stateCache && Date.now() - stateCache.at < 3000) return stateCache.value;
@@ -92,8 +95,9 @@ export async function buildState() {
     budget: await getBudget(),
     auth: auth.describe(),
     limits: {
-      perJobCapCkb: CONFIG.perJobCapCkb,
-      dailyCapCkb: CONFIG.dailyCapCkb,
+      perJobCapCkb: limits().perJobCapCkb,
+      dailyCapCkb: limits().dailyCapCkb,
+      ceiling: limits().ceiling,
       spentTodayCkb: Number(spentTodayShannons()) / 1e8,
       chatPerIpPer10Min: CONFIG.chatPerIpPer10Min,
     },

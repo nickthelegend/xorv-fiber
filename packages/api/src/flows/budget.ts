@@ -6,7 +6,7 @@
 import { CONFIG, HUB, txUrl } from "../config.js";
 import { auth } from "../auth/biscuit.js";
 import { bus } from "../bus.js";
-import { db, nowIso, recordOnchain } from "../db.js";
+import { db, kvGet, kvSet, nowIso, recordOnchain } from "../db.js";
 import { bigToHex, ckbToShannons, hexToBig, money } from "../fiber/amount.js";
 import { outpointTxHash } from "../fiber/client.js";
 import type { Channel } from "../fiber/types.js";
@@ -87,8 +87,8 @@ export async function getBudget() {
   const spent = spentTodayShannons();
   const avaTok = auth.describe().tokens.find((t) => t.holder === "ava");
   const base = {
-    perJobCapCkb: CONFIG.perJobCapCkb,
-    dailyCapCkb: CONFIG.dailyCapCkb,
+    perJobCapCkb: limits().perJobCapCkb,
+    dailyCapCkb: limits().dailyCapCkb,
     spentTodayCkb: money(spent).ckb,
     closeTo: await ownerAddress().catch(() => null),
     avaToken: { enabled: auth.enabled, active: auth.enabled ? auth.avaActive : null, expiresAt: avaTok?.expiresAt ?? null, revokedAt: auth.avaRevokedAt },
@@ -117,6 +117,33 @@ export async function getBudget() {
 }
 
 /** Throws a GuardError (shown to Ava and in chat) unless Ava may spend `amount` now. */
+/** Spend caps. The owner can lower them (or restore them) at run time; the server config is the ceiling. */
+export function limits(): { perJobCapCkb: number; dailyCapCkb: number; ceiling: { perJobCapCkb: number; dailyCapCkb: number } } {
+  const j = Number(kvGet("perJobCapCkb"));
+  const d = Number(kvGet("dailyCapCkb"));
+  return {
+    perJobCapCkb: j > 0 ? Math.min(j, CONFIG.perJobCapCkb) : CONFIG.perJobCapCkb,
+    dailyCapCkb: d > 0 ? Math.min(d, CONFIG.dailyCapCkb) : CONFIG.dailyCapCkb,
+    ceiling: { perJobCapCkb: CONFIG.perJobCapCkb, dailyCapCkb: CONFIG.dailyCapCkb },
+  };
+}
+
+export async function setLimits(p: { perJobCapCkb?: unknown; dailyCapCkb?: unknown }) {
+  const check = (v: unknown, name: string, max: number) => {
+    if (v === undefined) return null;
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0.001 || v > max) throw new GuardError("bad_limit", `${name} must be a number from 0.001 to ${max} CKB`);
+    return v;
+  };
+  const j = check(p.perJobCapCkb, "perJobCapCkb", CONFIG.perJobCapCkb);
+  const d = check(p.dailyCapCkb, "dailyCapCkb", CONFIG.dailyCapCkb);
+  if (j === null && d === null) throw new GuardError("bad_limit", "send perJobCapCkb and/or dailyCapCkb");
+  if (j !== null) kvSet("perJobCapCkb", String(j));
+  if (d !== null) kvSet("dailyCapCkb", String(d));
+  const b = await getBudget();
+  bus.publish({ type: "budget", data: b });
+  return limits();
+}
+
 export async function spendGuard(amount: bigint, kind: "job" | "buy" | "tick"): Promise<void> {
   const row = currentRow();
   if (!row) throw new GuardError("no_budget", "Ava has no budget channel. The owner has to open one first.");
@@ -124,13 +151,13 @@ export async function spendGuard(amount: bigint, kind: "job" | "buy" | "tick"): 
   const status = statusFor(c, row);
   if (status !== "active") throw new GuardError("budget_" + status, `Ava's budget channel is ${status}; she cannot pay.`);
   if (auth.enabled && !auth.avaActive) throw new GuardError("token_revoked", "Ava's payment token was revoked by the owner.");
-  const cap = ckbToShannons(CONFIG.perJobCapCkb);
-  if (kind !== "tick" && amount > cap) {
-    throw new GuardError("over_job_cap", `${money(amount).ckb} CKB is above the per-job cap of ${CONFIG.perJobCapCkb} CKB set by the owner.`);
+  const lim = limits();
+  if (kind !== "tick" && amount > ckbToShannons(lim.perJobCapCkb)) {
+    throw new GuardError("over_job_cap", `${money(amount).ckb} CKB is above the per-job cap of ${lim.perJobCapCkb} CKB set by the owner.`);
   }
   const spent = spentTodayShannons();
-  if (spent + amount > ckbToShannons(CONFIG.dailyCapCkb)) {
-    throw new GuardError("over_daily_cap", `Today's spend would reach ${money(spent + amount).ckb} CKB, above the public demo's daily cap of ${CONFIG.dailyCapCkb} CKB. Try again tomorrow (UTC).`);
+  if (spent + amount > ckbToShannons(lim.dailyCapCkb)) {
+    throw new GuardError("over_daily_cap", `Today's spend would reach ${money(spent + amount).ckb} CKB, above the daily cap of ${lim.dailyCapCkb} CKB. Try again tomorrow (UTC).`);
   }
   const local = c ? hexToBig(c.local_balance) : 0n;
   const fee = amount / 500n + 1n; // 0.2% headroom for routing fees

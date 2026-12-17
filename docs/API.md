@@ -243,6 +243,10 @@ owner's address on chain. Waits up to 60 s for the close transaction hash.
 
 `401` without the token. Follow-up: a `budget` event on `/api/events` when the close tx is seen and when it is committed.
 
+### `POST /api/budget/limits` (owner only)
+
+Header as above. Body: `{ "perJobCapCkb": 5 }` and/or `{ "dailyCapCkb": 50 }`. The owner can lower a cap, or raise it back, at run time. The server config is the ceiling (20 CKB per job and 150 CKB per day on the public demo). `200 { "perJobCapCkb", "dailyCapCkb", "ceiling": { "perJobCapCkb", "dailyCapCkb" } }`, and a `budget` event goes out. Out-of-range values → `400 bad_limit`. A job above the per-job cap is refused by `get_quote`/`open_job` with `over_job_cap`, before any invoice exists.
+
 ### `POST /api/budget/open` (owner only)
 
 Header as above. Body: `{ "amountCkb": 600 }` (100–1000, and at least the hub's auto-accept minimum + 100 CKB reserve: 500 for bottle today; below that → 400 `below_hub_minimum`). The owner funds the channel from the owner's address

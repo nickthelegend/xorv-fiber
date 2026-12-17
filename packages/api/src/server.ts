@@ -4,13 +4,13 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { timingSafeEqual } from "node:crypto";
 import { AGENT_IDS, CONFIG } from "./config.js";
 import { bus } from "./bus.js";
-import { buildProof, buildState } from "./state.js";
+import { buildProof, buildState, stateCacheBust } from "./state.js";
 import { listProviders } from "./providersView.js";
 import { chat, type ChatEvent } from "./agents/ava.js";
 import { getJob, listJobs } from "./flows/jobs.js";
 import { listPayments } from "./flows/payments.js";
 import { listSubscriptions } from "./flows/subscriptions.js";
-import { GuardError, getBudget, openBudget, revokeBudget, waitCommitted } from "./flows/budget.js";
+import { GuardError, getBudget, openBudget, revokeBudget, setLimits, waitCommitted } from "./flows/budget.js";
 import { viewClient } from "./nodes.js";
 import { db, recordOnchain } from "./db.js";
 
@@ -220,6 +220,12 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
       });
     }
     return json(res, 200, r);
+  }
+  if (req.method === "POST" && path === "/api/budget/limits") {
+    if (!ownerOk(req)) return fail(res, 401, "unauthorized", "owner token required (Authorization: Bearer …)");
+    const body = await readBody(req);
+    stateCacheBust();
+    return json(res, 200, await setLimits(body));
   }
   if (req.method === "POST" && path === "/api/budget/open") {
     if (!ownerOk(req)) return fail(res, 401, "unauthorized", "owner token required (Authorization: Bearer …)");
