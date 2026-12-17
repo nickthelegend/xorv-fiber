@@ -248,6 +248,8 @@ export async function openBudget(amountCkb: number) {
   db.prepare(
     "INSERT INTO budget_channels(channel_id, funded_by, funding_amount_shannons, funding_tx, close_to, status, opened_at, is_current) VALUES(?,?,?,?,?,?,?,1)",
   ).run(r.channelId, "owner", ckbToShannons(amountCkb).toString(), r.fundingTx, await ownerAddress(), "opening", nowIso());
+  // a new budget is a new grant from the owner: Ava gets a fresh token once the channel is ready (watchLoop)
+  auth.avaRevokedAt = null;
   lastStatus = "";
   bus.publish({ type: "budget", data: await getBudget() });
   return { channelId: r.channelId, status: "opening", fundingTx: r.fundingTx, fundingTxUrl: txUrl(r.fundingTx), openMs: r.openMs };
