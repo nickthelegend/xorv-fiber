@@ -1,0 +1,353 @@
+# xorv-api: HTTP contract
+
+Base URL (hosted): `https://xorv-fiber.201-18-198-162.sslip.io`
+Local dev: `http://127.0.0.1:8790` (the API must run next to the fnn nodes; their RPC is 127.0.0.1-only).
+
+Everything is JSON over HTTPS. Streams are Server-Sent Events (`text/event-stream`). Every payment in every response is a
+real Fiber testnet payment; nothing is simulated. When something fails, the API says so (`error` field / `error` event);
+it never reports success it did not see on a node.
+
+Conventions:
+
+- **Amounts:** every amount is given twice: `…Ckb` (JSON number, CKB, may have decimals) and `…Shannons` (decimal string,
+  1 CKB = 100,000,000 shannons). Fees are usually 0.1% of the amount (one hop through the public node bottle).
+- **Times:** ISO 8601 UTC strings (`at`, `createdAt`). Durations are integer milliseconds (`…Ms`), measured on the server.
+- **Hashes:** `0x`-prefixed hex. Off-chain payments have no explorer page; their proof is the hash (`paymentHash`) and the
+  node state. On-chain transactions come with an explorer link (`…Url`, `https://testnet.explorer.nervos.org/transaction/0x…`).
+- **Agent ids:** `ava` (buyer), `scout`, `lexi`, `hazy` (providers), `bottle` (public testnet routing node, not ours).
+- **Errors:** non-2xx with `{"error": "human readable message", "code": "snake_case_code"}`.
+- **CORS:** `Access-Control-Allow-Origin` echoes the request origin for `http://localhost:*`, `http://127.0.0.1:*`,
+  `https://*.vercel.app` and the API's own host. Allowed headers: `content-type`, `authorization`.
+- **Rate limits (public demo):** `POST /api/chat` 12 messages per IP per 10 min and a global daily message cap;
+  all other routes 120 requests per IP per minute. Over the limit: `429` with `{"error", "code": "rate_limited", "retryAfterS"}`.
+  Spending is capped too: a per-job cap (soft, Ava's own rule) and a daily spend cap across all visitors; over the cap
+  Ava's tools refuse with a readable reason (shown in chat as a failed `tool_result`).
+
+## Shared shapes
+
+### `Node`
+
+```jsonc
+{
+  "id": "ava",                       // ava | scout | lexi | hazy
+  "name": "Ava",
+  "role": "buyer",                   // buyer | provider
+  "nodeName": "hk-fiber-b-customer", // fnn announced name
+  "pubkey": "02a7b5f6…",
+  "address": "ckt1qzda…",            // the node's own CKB wallet (pays channel opens; not the owner's money)
+  "addressUrl": "https://testnet.explorer.nervos.org/address/ckt1…",
+  "version": "0.10.1",
+  "online": true,                    // RPC answered within 3 s
+  "peers": 3,
+  "channels": [Channel]
+}
+```
+
+### `Channel`
+
+```jsonc
+{
+  "channelId": "0x8e89…",
+  "node": "ava",                     // our side
+  "peer": { "pubkey": "02b6d4e3…", "name": "bottle" },
+  "state": "ChannelReady",           // NegotiatingFunding | CollaboratingFundingTx | SigningCommitment | AwaitingTxSignatures | AwaitingChannelReady | ChannelReady | ShuttingDown | Closed
+  "public": true,
+  "localCkb": 490.99, "localShannons": "49099000000",     // what our side can send now
+  "remoteCkb": 159.01, "remoteShannons": "15901000000",   // what our side can still receive
+  "capacityCkb": 850, "capacityShannons": "85000000000",  // total locked in the channel cell (null if unknown)
+  "inFlightCkb": 0,                  // offered + received TLCs not yet settled
+  "pendingTlcs": 0,
+  "fundingTx": "0xcbdb…", "fundingTxUrl": "https://testnet.explorer.nervos.org/transaction/0xcbdb…",
+  "closeTx": null, "closeTxUrl": null,
+  "fundedBy": "node",                // node | owner (owner = externally funded from the owner's address)
+  "isBudget": true,                  // this is Ava's budget channel
+  "createdAt": "2026-12-17T04:58:53.000Z"
+}
+```
+
+### `PaymentEvent`
+
+One object per money movement. Sent on `GET /api/events`, inside `POST /api/chat` streams (`payment` events) and stored
+for `GET /api/proof`.
+
+```jsonc
+{
+  "id": 42,                          // server sequence number (monotonic)
+  "kind": "held",                    // invoice | held | settled | cancelled | paid | keysend | failed
+  "flow": "job",                     // job | buy | subscription
+  "paymentHash": "0x9203…",
+  "from": "ava", "to": "scout",
+  "amountCkb": 8, "amountShannons": "800000000",
+  "feeCkb": 0.008, "feeShannons": "800000",          // routing fee Ava paid (0 for cancelled)
+  "route": [                                          // hops, payer first
+    { "node": "ava", "pubkey": "02a7…" },
+    { "node": "bottle", "pubkey": "02b6…" },
+    { "node": "scout", "pubkey": "021b…" }
+  ],
+  "routeSource": "topology",         // topology = derived from both ends' only channels (fnn 0.10.1 get_payment has no route)
+  "latencyMs": 558,                  // see table below
+  "jobId": "job_k3…",                // or null
+  "subscriptionId": null,
+  "itemId": null,
+  "status": "Inflight",              // payer-side fnn status at that moment: Created | Inflight | Success | Failed
+  "error": null,                     // fnn failed_error when kind = failed / cancelled ("InvoiceCancelled")
+  "at": "2026-12-17T06:01:02.345Z"
+}
+```
+
+| kind | meaning | `latencyMs` measures |
+| --- | --- | --- |
+| `invoice` | provider issued an invoice (hold invoice for jobs) | `new_invoice` RPC round trip |
+| `held` | Ava paid a hold invoice; the provider's node shows it `Received`, Ava's shows `Inflight`: money locked in flight | `send_payment` → provider invoice `Received` |
+| `settled` | verifier passed, Ava released the preimage, provider called `settle_invoice` | `settle_invoice` → Ava's payment `Success` |
+| `cancelled` | verifier failed, provider called `cancel_invoice`, money back to Ava | `cancel_invoice` → Ava's payment `Failed` |
+| `paid` | atomic buy: plain invoice whose preimage is the AES key | `send_payment` → `Success` |
+| `keysend` | subscription tick | `send_payment` → `Success` |
+| `failed` | a payment that failed for another reason (no route, liquidity…) | `send_payment` → `Failed` |
+
+### `Job`
+
+```jsonc
+{
+  "id": "job_k3x9…",
+  "sessionId": "s_…",                // chat session that opened it (null for scripts)
+  "provider": "hazy",
+  "service": "extract",              // extract (Scout/Hazy: URL → key facts JSON) | translate (Lexi)
+  "input": { "url": "https://…", "instructions": "key facts" },   // translate: { "text": "…", "targetLanguage": "Spanish" }
+  "priceCkb": 3, "priceShannons": "300000000",
+  "status": "cancelled",             // held | working | delivered | verifying | passed | failed_verification | settled | cancelled | error
+  "paymentHash": "0xbef6…",          // H = sha256(P); Ava made P
+  "hashAlgorithm": "sha256",
+  "invoice": "fibt1…",
+  "preimage": null,                  // P, published only after settlement (null while held, and forever if cancelled)
+  "feeCkb": 0.003,
+  "result": { … },                   // provider output once delivered (see Results below), else null
+  "verification": Verification | null,
+  "timeline": [                      // every step, in order, with the server time it happened
+    { "step": "invoice_created", "at": "…", "ms": 3, "detail": "hold invoice on H, expiry 600 s" },
+    { "step": "payment_sent", "at": "…", "ms": 12 },
+    { "step": "held", "at": "…", "ms": 558 },
+    { "step": "work_started", "at": "…" },
+    { "step": "delivered", "at": "…", "ms": 6120 },
+    { "step": "verified", "at": "…", "ms": 2400, "detail": "fail: 3 of 5 quotes not on the page" },
+    { "step": "cancelled", "at": "…", "ms": 722, "detail": "InvoiceCancelled; 3 CKB back to Ava" }
+  ],
+  "timings": { "invoiceMs": 3, "heldMs": 558, "workMs": 6120, "verifyMs": 2400, "settleMs": null, "cancelMs": 722 },
+  "error": null,
+  "createdAt": "…", "updatedAt": "…"
+}
+```
+
+### `Verification`
+
+```jsonc
+{
+  "pass": false,
+  "checks": [                        // deterministic checks first, in this order
+    { "name": "schema", "pass": true, "detail": "title, summary, 5 facts, 2 links" },
+    { "name": "quotes_on_page", "pass": false, "detail": "3 of 5 quotes not found in the fetched page",
+      "missing": ["…quote text…"] },
+    { "name": "bounds", "pass": true, "detail": "5 facts (3–8), quotes 12–300 chars" },
+    { "name": "links_on_page", "pass": true, "detail": "2 of 2 links appear on the page" }
+  ],
+  "rubric": { "ran": false, "score": null, "reasons": [], "model": "claude-haiku-5-5" },  // runs only if every deterministic check passed
+  "reasons": ["3 of 5 quotes are not on the page"],
+  "ms": 2400
+}
+```
+
+### Results
+
+- `extract` (Scout, Hazy): `{ "title": "…", "summary": "…", "facts": [{ "fact": "…", "quote": "exact words from the page" }], "links": [{ "text": "…", "url": "…" }], "pageBytes": 48123, "pageHash": "0x…" }`
+- `translate` (Lexi): `{ "targetLanguage": "Spanish", "translation": "…", "backTranslation": "…", "notes": "…" }`
+
+## Routes
+
+### `GET /api/health`
+
+`{ "ok": true, "nodes": { "ava": true, "scout": true, "lexi": true, "hazy": true }, "version": "0.1.0", "commit": "abc1234" }`
+
+### `GET /api/state`
+
+The switchboard: every node and channel, the owner and the budget. Cached up to 3 s.
+
+```jsonc
+{
+  "network": "testnet",
+  "updatedAt": "…",
+  "explorer": "https://testnet.explorer.nervos.org",
+  "hub": { "id": "bottle", "name": "bottle", "pubkey": "02b6d4e3…", "label": "CkbaNode-1, public Fiber testnet node" },
+  "nodes": [Node, Node, Node, Node],             // ava, scout, lexi, hazy
+  "owner": {
+    "address": "ckt1…",                          // the owner's CKB address: funds the budget, receives the leftover on revoke
+    "addressUrl": "https://testnet.explorer.nervos.org/address/ckt1…",
+    "onchainCkb": 9599.99                        // live cell capacity at that address (null if the CKB RPC is down)
+  },
+  "budget": Budget,
+  "auth": {                                      // fnn RPC Biscuit auth on Ava's node (no secret values)
+    "enabled": true,
+    "publicKey": "ed25519/…",                    // the node verifies tokens with this
+    "tokens": [
+      { "holder": "ava", "scope": ["write(\"payments\")", "read(\"payments\")"],
+        "expiresAt": "…", "ttlS": 900, "active": true, "revocationId": "…" },
+      { "holder": "owner", "scope": ["write(\"channels\")", "read(\"channels\")", "read(\"node\")", "read(\"peers\")"], "expiresAt": "…", "active": true },
+      { "holder": "switchboard", "scope": ["read(\"channels\")", "read(\"node\")", "read(\"peers\")", "read(\"payments\")", "read(\"graph\")"], "expiresAt": "…", "active": true }
+    ]
+  },
+  "limits": { "perJobCapCkb": 20, "dailyCapCkb": 150, "spentTodayCkb": 11.0, "chatPerIpPer10Min": 12 }
+}
+```
+
+### `Budget`
+
+```jsonc
+{
+  "status": "active",                // none | opening | active | closing | revoked
+  "channelId": "0x…",
+  "fundedBy": "owner",               // owner (external funding from the owner's address) | node
+  "fundingAmountCkb": 400,
+  "spendableCkb": 298.5,             // Ava's local balance in the budget channel = the hard cap
+  "inFlightCkb": 3,                  // held in hold invoices right now
+  "perJobCapCkb": 20,                // Ava refuses a single job above this (soft cap, in the app)
+  "dailyCapCkb": 150, "spentTodayCkb": 11.0,
+  "fundingTx": "0x…", "fundingTxUrl": "…",
+  "closeTx": null, "closeTxUrl": null,               // set after revoke
+  "closeTo": "ckt1…",                // where the leftover goes on close (the owner's address)
+  "avaToken": { "active": true, "expiresAt": "…" },  // Ava's payment token; revoke stops it
+  "history": [ { "channelId": "0x…", "status": "revoked", "fundingTx": "0x…", "closeTx": "0x…", "openedAt": "…", "closedAt": "…" } ]
+}
+```
+
+### `GET /api/budget`
+
+`Budget` (same as `state.budget`, uncached).
+
+### `POST /api/budget/revoke` (owner only)
+
+Header `Authorization: Bearer <XORV_OWNER_TOKEN>` (set on the server; the UI asks the owner to paste it once).
+Body (optional): `{ "channelId": "0x…" }` (defaults to the current budget channel).
+
+What it does, in order: stops issuing Ava's payment token and drops the current one (Ava can no longer call
+`send_payment` on her node), then `shutdown_channel` with `close_script` = the owner's lock, so the leftover lands at the
+owner's address on chain. Waits up to 60 s for the close transaction hash.
+
+`200`:
+```jsonc
+{ "channelId": "0x…", "status": "closing",          // closing | revoked
+  "closeTo": "ckt1…", "closeTx": "0x…" | null, "closeTxUrl": "…" | null,
+  "leftoverCkb": 287.5, "tokenRevokedAt": "…", "shutdownMs": 1830, "closeTxMs": 41200 | null }
+```
+`401` without the token. Follow-up: a `budget` event on `/api/events` when the close tx is seen and when it is committed.
+
+### `POST /api/budget/open` (owner only)
+
+Header as above. Body: `{ "amountCkb": 400 }` (100–1000). The owner funds the channel from the owner's address
+(`open_channel_with_external_funding` → owner signs → `submit_signed_funding_tx`); Ava's node never holds that money
+outside the channel, and the channel's `shutdown_script` is the owner's lock.
+
+`202`: `{ "channelId": "0x…", "status": "opening", "fundingTx": "0x…", "fundingTxUrl": "…", "openMs": 2300 }`
+The channel becomes `ChannelReady` about 60 s later (a `budget` event says so); Ava's token is reissued then.
+
+### `GET /api/providers`
+
+```jsonc
+{ "providers": [
+  { "id": "scout", "name": "Scout", "tagline": "Reads a page, returns key facts with exact quotes",
+    "pubkey": "021b…", "online": true, "inboundCkb": 141.0,      // how much more this provider can receive right now
+    "disclosure": null,
+    "services": [
+      { "id": "extract", "kind": "job", "priceCkb": 8, "unit": "job", "description": "URL → title, summary, 3–8 facts each with an exact quote, links" },
+      { "id": "watch", "kind": "subscription", "priceCkb": 1, "unit": "update", "description": "Re-reads a URL every N seconds; one keysend per update" } ],
+    "catalog": [] },
+  { "id": "lexi", "name": "Lexi", "services": [ { "id": "translate", "kind": "job", "priceCkb": 5, … } ],
+    "catalog": [ { "itemId": "lexi-channels-es", "title": "Payment channels explained (Spanish)", "priceCkb": 4,
+                   "kind": "result", "bytes": 2210, "ciphertextPreview": "0x8f1c…" } ], … },
+  { "id": "hazy", "name": "Hazy", "disclosure": "Hazy runs on a deliberately weak, corner-cutting prompt so the verifier can be seen failing real output.", … }
+] }
+```
+
+### `POST /api/chat` (SSE)
+
+Body: `{ "message": "Get me the key facts from https://… , verified.", "sessionId": "s_…" }` (`sessionId` optional; the
+first event returns one; send it back to continue the conversation; sessions live 2 h in memory).
+
+Response: `text/event-stream`. Each event is `event: <type>` + `data: <json>`:
+
+| event | data | when |
+| --- | --- | --- |
+| `session` | `{ "sessionId": "s_…" }` | first |
+| `text` | `{ "delta": "…" }` | Ava's words, streamed |
+| `tool_call` | `{ "id": "toolu_…", "name": "open_job", "input": { … } }` | Ava calls a tool |
+| `tool_result` | `{ "id": "toolu_…", "name": "open_job", "ok": true, "ms": 640, "result": { … }, "error": null }` | the tool returns (RPC results inside: payment hash, status, latency) |
+| `payment` | `PaymentEvent` | a payment moved during this turn |
+| `job` | `Job` (without `timeline` detail trimmed) | a job changed status during this turn |
+| `error` | `{ "error": "…", "code": "…" }` | something failed (the stream still ends with `done`) |
+| `done` | `{ "sessionId": "s_…", "stopReason": "end_turn", "usage": { "inputTokens": 1234, "outputTokens": 456 } }` | last |
+
+Ava's tools (names as they appear in `tool_call`):
+
+| tool | input | result (main fields) |
+| --- | --- | --- |
+| `list_providers` | `{}` | providers with services, prices, catalog |
+| `get_quote` | `{ provider, service, input }` | `{ provider, service, priceCkb, feeEstimateCkb, routeOk, withinCaps, reasons }` (uses `send_payment dry_run`) |
+| `open_job` | `{ provider, service, input, maxPriceCkb }` | `Job` with `status: "held"`, `paymentHash`, `timings.heldMs` |
+| `check_job` | `{ jobId }` | `Job` (waits up to 60 s for delivery) |
+| `verify_result` | `{ jobId }` | `Verification` |
+| `release_payment` | `{ jobId }` | `{ jobId, status: "settled", paymentHash, preimage, settleMs, feeCkb }` (refuses unless verification passed) |
+| `withhold_payment` | `{ jobId, reason }` | `{ jobId, status: "cancelled", paymentHash, cancelMs, refundedCkb, failedError: "InvoiceCancelled" }` |
+| `buy_result` | `{ provider, itemId }` | `{ itemId, paymentHash, ciphertext, iv, tag, key (= preimage), plaintext, paidMs, feeCkb }` |
+| `start_subscription` | `{ provider, url, intervalS, maxUpdates }` | `{ subscriptionId, status: "running", firstUpdate }` |
+| `stop_subscription` | `{ subscriptionId }` | `{ subscriptionId, status: "stopped", updates, paidCkb }` |
+| `budget` | `{}` | `Budget` |
+
+### `GET /api/events` (SSE)
+
+Live feed for the switchboard. Events:
+
+| event | data |
+| --- | --- |
+| `hello` | `{ "serverTime": "…", "lastId": 41 }` |
+| `payment` | `PaymentEvent` |
+| `job` | `Job` |
+| `subscription` | `{ "subscriptionId", "provider", "url", "status": "running" \| "stopped", "updates", "paidCkb", "lastUpdate": { "tick", "changed", "title", "pageHash", "at" } }` |
+| `budget` | `Budget` (on open, ready, revoke, close tx seen, close tx committed) |
+
+A comment line (`: ping`) every 20 s keeps proxies open. Query `?since=<id>` replays stored payment events after that id.
+
+### `GET /api/jobs`
+
+`{ "jobs": [Job] }`, newest first, at most 50 (`?limit=` up to 200). `timeline` is included.
+
+### `GET /api/jobs/:id`
+
+`Job`, or `404 { "error": "no such job", "code": "not_found" }`.
+
+### `GET /api/subscriptions`
+
+`{ "subscriptions": [ { "subscriptionId", "provider", "url", "status", "intervalS", "maxUpdates", "updates", "paidCkb", "payments": ["0x…"], "createdAt" } ] }`
+
+### `GET /api/proof`
+
+Everything a judge needs to check on their own.
+
+```jsonc
+{
+  "network": "testnet",
+  "generatedAt": "…",
+  "nodes": [ { "id": "ava", "name": "Ava", "pubkey": "02a7…", "address": "ckt1…", "addressUrl": "…" }, … ],
+  "owner": { "address": "ckt1…", "addressUrl": "…" },
+  "channels": [ { "node": "ava", "channelId": "0x…", "peer": "bottle", "state": "ChannelReady",
+                  "fundedBy": "owner", "fundingTx": "0x…", "fundingTxUrl": "…", "closeTx": null, "closeTxUrl": null } ],
+  "onchain": [ { "label": "faucet claim for lexi", "txHash": "0x…", "url": "…" },
+               { "label": "budget channel funding (owner)", "txHash": "0x…", "url": "…" },
+               { "label": "budget channel close → owner", "txHash": "0x…", "url": "…" } ],
+  "payments": [ { "paymentHash": "0x…", "kind": "settled", "flow": "job", "from": "ava", "to": "scout",
+                  "amountCkb": 8, "feeCkb": 0.008, "latencyMs": 417, "jobId": "job_…", "at": "…" } ],
+  "totals": { "payments": 57, "settled": 9, "cancelled": 4, "paid": 6, "keysend": 21, "movedCkb": 123.0, "feesCkb": 0.123 }
+}
+```
+
+## Owner token
+
+`XORV_OWNER_TOKEN` lives in the server's root-only env file. It is never printed by the server. Nick reads it on the VPS
+(`/opt/hk/xorv-fiber/.env`) and pastes it into the owner panel once (keep it in `localStorage`, send it only to this API).

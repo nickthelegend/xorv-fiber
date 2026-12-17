@@ -1,0 +1,28 @@
+{
+  "name": "xorv-api",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Xorv on Fiber backend: Fiber JSON-RPC client, agents, hold-invoice jobs, SSE API.",
+  "license": "MIT",
+  "author": "Nivesh Gajengi",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "node build.mjs",
+    "dev": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0",
+    "@biscuit-auth/biscuit-wasm": "0.6.0",
+    "@ckb-ccc/core": "^1.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.5",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}
