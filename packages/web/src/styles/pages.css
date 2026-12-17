@@ -547,3 +547,10 @@
     display: none;
   }
 }
+
+.res-links a,
+.job-input a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}

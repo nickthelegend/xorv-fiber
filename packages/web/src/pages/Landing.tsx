@@ -315,10 +315,10 @@ function FourWays({ proof, state, payments }: { proof: Proof | null; state: Stat
     {
       kicker: "Owner-funded channel",
       title: "Budget",
-      body: `Ava can only spend what is in her channel. The owner's wallet funds it, and Revoke closes it: the rest lands back at the owner's address on chain.`,
+      body: `Ava can only spend what is in her channel. The owner funds it, from the operator's key or from a key made in your own browser, and Revoke closes it: the rest lands back at the owner's address on chain.`,
       example: budget?.fundingTx
         ? {
-            label: `${budget.fundingAmountCkb != null ? `${ckb(budget.fundingAmountCkb, 0)} CKB` : "Channel"} funded by the ${budget.fundedBy ?? "owner"} · ${budget.status}`,
+            label: `${budget.fundingAmountCkb != null ? `${ckb(budget.fundingAmountCkb, 0)} CKB` : "Channel"} funded by the ${budget.fundedBy ?? "owner"}${budget.ownerKind ? ` (${budget.ownerKind} key)` : ""} · ${budget.status}`,
             hash: budget.fundingTx,
             href: budget.fundingTxUrl ?? txUrl(budget.fundingTx),
             to: null,
@@ -544,7 +544,7 @@ function Faq({ state }: { state: State | null }) {
     },
     {
       q: "Who holds the owner's key?",
-      a: "Today the owner key that signs the budget channel's funding lives on the API server (a 0600 file, never printed). Fiber's external funding lets any wallet sign the funding transaction; moving that signature into your own browser is the next step.",
+      a: "Either one. The operator's default budget is funded by an owner key on the API server (a 0600 file, never printed). Or you fund it yourself: in the app, Fund from your wallet makes a key in your browser (kept in IndexedDB, never sent), Ava's node builds the funding transaction with Fiber's external funding, your browser signs it, and you revoke later with a signed message. The leftover goes back to your key's address, not to the server.",
     },
     {
       q: "Why is the route 'from topology'?",

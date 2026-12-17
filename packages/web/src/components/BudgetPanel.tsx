@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { getJson, HttpError, postJson } from "../api/client";
 import type { Budget, PaymentEvent, State } from "../api/types";
 import { addressUrl, OWNER_TOKEN_KEY, txUrl } from "../config";
-import { ckb, ms, short, timeUntil } from "../lib/format";
+import { agentName, ckb, ms, short, timeUntil } from "../lib/format";
 import type { StoredKey } from "../lib/ownerKey";
 import { Dot, Hash, StateBox } from "./ui";
 
@@ -347,7 +348,7 @@ interface Flow {
   prep: Prepared | null;
   submitted: { fundingTx: string; fundingTxUrl: string | null; submitMs: number } | null;
   readyAt: string | null;
-  revoke: { channelId: string; result: RevokeResult; at: string } | null;
+  revoke: { channelId: string; result: RevokeResult | null; at: string } | null;
 }
 const emptyFlow: Flow = { prep: null, submitted: null, readyAt: null, revoke: null };
 function loadFlow(): Flow {
@@ -478,11 +479,11 @@ export function WalletFunding({
   const paidJob = flow.readyAt
     ? payments.find((p) => p.from === "ava" && (p.kind === "held" || p.kind === "settled" || p.kind === "paid" || p.kind === "keysend") && Date.parse(p.at) > Date.parse(flow.readyAt!))
     : null;
-  const revokedId = flow.revoke?.channelId ?? null;
+  const revokedId = flow.revoke?.channelId ?? (mine && (budget?.status === "closing" || budget?.status === "revoked") ? budget?.channelId ?? null : null);
   const closeTx =
-    flow.revoke?.result.closeTx ??
+    flow.revoke?.result?.closeTx ??
     (revokedId ? budget?.history?.find((h) => h.channelId === revokedId)?.closeTx ?? (budget?.channelId === revokedId ? budget?.closeTx : null) ?? null : null);
-  const closeTxUrl = closeTx ? flow.revoke?.result.closeTxUrl ?? budget?.history?.find((h) => h.closeTx === closeTx)?.closeTxUrl ?? txUrl(closeTx) : null;
+  const closeTxUrl = closeTx ? flow.revoke?.result?.closeTxUrl ?? budget?.history?.find((h) => h.closeTx === closeTx)?.closeTxUrl ?? txUrl(closeTx) : null;
 
   const steps: { title: string; state: StepState; body: ReactNode }[] = [
     {
@@ -625,20 +626,35 @@ export function WalletFunding({
       title: "Channel ready: Ava's new budget",
       state: ready || revokedId ? "done" : submitted ? "doing" : "todo",
       body: ready ? (
-        <span>
-          Ava spends from your channel: <span className="money num">{ckb(budget?.spendableCkb ?? null, 2)} CKB</span> spendable.
-        </span>
+        <div className="wstep-detail">
+          <span>
+            Ava spends from your channel: <span className="money num">{ckb(budget?.spendableCkb ?? null, 2)} CKB</span> spendable.
+          </span>
+        </div>
       ) : submitted && !revokedId ? (
-        <span className="muted">Waiting for ChannelReady on bottle (about 60 s). A budget event switches Ava over.</span>
+        <div className="wstep-detail">
+          <span className="muted">Waiting for ChannelReady on bottle (about 60 s). A budget event switches Ava over.</span>
+        </div>
       ) : null,
     },
     {
       title: "Ava pays a job from it",
-      state: paidJob ? "done" : ready ? "todo" : "todo",
+      state: paidJob ? "done" : "todo",
       body: paidJob ? (
-        <span>
-          {paidJob.kind} <span className="money num">{ckb(paidJob.amountCkb)} CKB</span> to {paidJob.to} in {ms(paidJob.latencyMs)} · <span className="mono">{short(paidJob.paymentHash, 8, 4)}</span>
-        </span>
+        <div className="wstep-detail">
+          <span>
+            {paidJob.kind === "settled" ? "Settled" : paidJob.kind === "held" ? "Held" : "Paid"} <span className="money num">{ckb(paidJob.amountCkb)} CKB</span> to {agentName(paidJob.to)} in {ms(paidJob.latencyMs)}
+          </span>
+          <span>
+            {paidJob.jobId ? (
+              <Link to={`/jobs/${paidJob.jobId}`} className="hash-link mono">
+                {short(paidJob.paymentHash, 8, 4)}
+              </Link>
+            ) : (
+              <span className="mono">{short(paidJob.paymentHash, 8, 4)}</span>
+            )}
+          </span>
+        </div>
       ) : ready ? (
         <button className="btn btn-ghost btn-sm" type="button" onClick={() => onAsk(JOB_PROMPT)}>
           Ask Ava for a verified job
@@ -650,7 +666,7 @@ export function WalletFunding({
       state: closeTx ? "done" : revokedId ? "doing" : "todo",
       body: revokedId ? (
         <div className="wstep-detail">
-          {flow.revoke?.result.leftoverCkb != null && (
+          {flow.revoke?.result?.leftoverCkb != null && (
             <span>
               Leftover <span className="money num">{ckb(flow.revoke.result.leftoverCkb)} CKB</span>
               {flow.revoke.result.toOwnerCkb != null && <span className="muted"> · {ckb(flow.revoke.result.toOwnerCkb)} CKB to this key with the reserve</span>}
@@ -676,9 +692,17 @@ export function WalletFunding({
               const m = await import("../lib/ownerKey");
               const channelId = budget!.channelId!;
               const proof = await m.revokeProof(key!, channelId);
-              const r = await postJson<RevokeResult>("/api/budget/revoke", { channelId, proof });
-              setFlow((f) => ({ ...f, revoke: { channelId, result: r, at: new Date().toISOString() } }));
-              onChange();
+              // show "Closing…" while the server stops Ava's token and asks the hub to co-sign
+              setFlow((f) => ({ ...f, revoke: { channelId, result: null, at: new Date().toISOString() } }));
+              try {
+                const r = await postJson<RevokeResult>("/api/budget/revoke", { channelId, proof });
+                setFlow((f) => ({ ...f, revoke: { channelId, result: r, at: f.revoke?.at ?? new Date().toISOString() } }));
+              } catch (e) {
+                setFlow((f) => ({ ...f, revoke: null }));
+                throw e;
+              } finally {
+                onChange();
+              }
             })
           }
         >

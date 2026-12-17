@@ -129,7 +129,7 @@
 .footer-cols a {
   color: var(--fg-2);
   text-decoration: none;
-  min-height: 36px;
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
 }

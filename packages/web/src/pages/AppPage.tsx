@@ -88,7 +88,11 @@ export default function AppPage() {
   const refreshState = state.refresh;
   const refreshJobs = jobs.refresh;
   useEffect(() => {
-    if (live.budget) refreshState();
+    if (!live.budget) return;
+    refreshState();
+    // /api/state is cached up to 3 s: read it again so a close tx in this event isn't missed
+    const t = window.setTimeout(refreshState, 4000);
+    return () => window.clearTimeout(t);
   }, [live.budget, refreshState]);
   useEffect(() => {
     if (!live.lastPulse) return;

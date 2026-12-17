@@ -398,8 +398,13 @@
 p.way-extra {
   color: var(--fg-3);
 }
+a.way-extra {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
 .way-link {
-  min-height: 32px;
+  min-height: 44px;
   display: inline-flex;
   align-items: center;
 }
