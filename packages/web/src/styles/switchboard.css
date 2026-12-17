@@ -1,0 +1,176 @@
+.switchboard {
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  font-family: var(--font-sans);
+}
+.switchboard .leg-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  opacity: 0.38;
+}
+.switchboard .leg-owner .leg-line {
+  stroke: var(--on-stage-4);
+  stroke-dasharray: 3 6;
+  opacity: 0.8;
+}
+.switchboard .leg.is-active .leg-line {
+  opacity: 0.55;
+}
+.switchboard .route-hi {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.95;
+}
+.switchboard.k-cancelled .route-hi,
+.switchboard.k-failed .route-hi {
+  stroke-dasharray: 2 7;
+}
+.switchboard .leg-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--on-stage-3);
+  letter-spacing: 0.02em;
+}
+.switchboard .node-body {
+  fill: var(--stage-3);
+  stroke: var(--stage-line);
+  stroke-width: 1.5;
+}
+.switchboard .node-body.buyer {
+  fill: #1d1836;
+  stroke: #8f72ff;
+  stroke-width: 1.5;
+}
+.switchboard .node-body.hub {
+  fill: var(--stage-4);
+}
+.switchboard .hub-ring {
+  fill: none;
+  stroke: var(--on-stage-4);
+  stroke-width: 1;
+  stroke-dasharray: 2 4;
+}
+.switchboard .node-glyph {
+  fill: none;
+  stroke: var(--on-stage-2);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.switchboard .node-letter {
+  font-size: 19px;
+  font-weight: 600;
+  fill: var(--on-stage);
+  letter-spacing: -0.02em;
+}
+.switchboard .node-name {
+  font-size: 14px;
+  font-weight: 500;
+  fill: var(--on-stage);
+}
+.switchboard .node-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  fill: var(--on-stage-3);
+}
+.switchboard .node.is-off .node-body {
+  stroke-dasharray: 3 3;
+  opacity: 0.6;
+}
+.switchboard .target-ring {
+  fill: none;
+  stroke-width: 1.5;
+  stroke: #8f72ff;
+}
+.switchboard .node-provider.k-held .target-ring {
+  stroke: #f5b14c;
+}
+.switchboard .node-provider.k-settled .target-ring,
+.switchboard .node-provider.k-paid .target-ring,
+.switchboard .node-provider.k-keysend .target-ring {
+  stroke: #35d07f;
+}
+.switchboard .node-provider.k-cancelled .target-ring,
+.switchboard .node-provider.k-failed .target-ring {
+  stroke: #ff5d6c;
+  stroke-dasharray: 3 3;
+}
+.switchboard .sdot-core {
+  stroke: var(--stage);
+  stroke-width: 2;
+}
+.switchboard .sdot.on .sdot-core {
+  fill: #35d07f;
+}
+.switchboard .sdot.off .sdot-core {
+  fill: #ff5d6c;
+}
+.switchboard .sdot.unknown .sdot-core {
+  fill: var(--on-stage-4);
+}
+.switchboard .sdot-ping {
+  fill: none;
+  stroke: #35d07f;
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sb-ping 2.4s var(--ease) infinite;
+}
+@keyframes sb-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  80%,
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+.switchboard.is-compact .node-name {
+  font-size: 21px;
+}
+.switchboard.is-compact .node-sub {
+  font-size: 16px;
+}
+.switchboard.is-compact .node-letter {
+  font-size: 22px;
+}
+.switchboard.is-compact .node-name {
+  transform: translateY(7px);
+}
+.switchboard.is-compact .node-sub {
+  transform: translateY(13px);
+}
+@media (max-width: 620px) {
+  .switchboard .node-name {
+    font-size: 21px;
+  }
+  .switchboard .node-sub {
+    font-size: 15.5px;
+  }
+  .switchboard .node-letter {
+    font-size: 22px;
+  }
+  .switchboard .leg-label {
+    display: none;
+  }
+  .switchboard .node-name {
+    transform: translateY(7px);
+  }
+  .switchboard .node-sub {
+    transform: translateY(13px);
+  }
+}
+.switchboard .leg-label-sm {
+  font-size: 10px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switchboard .sdot-ping {
+    display: none;
+  }
+}
