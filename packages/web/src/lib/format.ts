@@ -69,3 +69,12 @@ export function range(values: (number | null | undefined)[]): [number, number] |
 
 export const agentName = (id: string | null | undefined) =>
   !id ? "—" : id === "bottle" ? "bottle" : id.charAt(0).toUpperCase() + id.slice(1);
+
+export function timeUntil(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "—";
+  const s = Math.round((Date.parse(iso) - now) / 1000);
+  if (Number.isNaN(s)) return "—";
+  if (s <= 0) return "renewing";
+  if (s < 90) return `renews in ${s} s`;
+  return `renews in ${Math.round(s / 60)} min`;
+}

@@ -39,6 +39,8 @@ export interface NodeInfo {
 export interface BudgetHistory {
   channelId: string;
   status: string;
+  ownerKind?: string;
+  closeTo?: string;
   fundedBy?: string;
   fundingTx: string | null;
   fundingTxUrl?: string | null;
@@ -63,6 +65,8 @@ export interface Budget {
   closeTx: string | null;
   closeTxUrl: string | null;
   closeTo: string | null;
+  ownerKind?: "browser" | "server" | null;
+  pendingExternal?: { channelId: string; ownerAddress: string; amountCkb: number; expiresAt: string } | null;
   avaToken?: { enabled?: boolean; active: boolean; expiresAt: string | null; revokedAt?: string | null };
   history?: BudgetHistory[];
 }
@@ -83,7 +87,7 @@ export interface State {
   explorer: string;
   hub: { id: string; name: string; pubkey: string; label: string };
   nodes: NodeInfo[];
-  owner: { address: string; addressUrl: string; onchainCkb: number | null };
+  owner: { kind?: "browser" | "server"; address: string; addressUrl: string; onchainCkb: number | null };
   budget: Budget;
   auth: { enabled: boolean; node?: string; publicKey: string; tokens: AuthToken[] };
   limits: {

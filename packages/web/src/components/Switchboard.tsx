@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef } from "react";
 import type { PaymentEvent, State } from "../api/types";
-import { ckb } from "../lib/format";
+import { agentName, ckb } from "../lib/format";
 import { useReducedMotion } from "../hooks/useReducedMotion";
 
 /**
@@ -23,8 +23,11 @@ type ProviderId = "scout" | "lexi" | "hazy";
 const PROVIDERS: ProviderId[] = ["scout", "lexi", "hazy"];
 const R = { ava: 30, provider: 25, hub: 30 };
 
-const providerLeg = (p: ProviderId) => {
-  const t = POS[p];
+const SOLO = { x: 540, y: 200 };
+const posOf = (p: ProviderId, solo: boolean) => (solo ? SOLO : POS[p]);
+
+const providerLeg = (p: ProviderId, solo = false) => {
+  const t = posOf(p, solo);
   const x0 = POS.bottle.x + R.hub + 4;
   const x1 = t.x - R.provider - 4;
   const mid = (x0 + x1) / 2;
@@ -33,8 +36,8 @@ const providerLeg = (p: ProviderId) => {
 const avaLeg = `M ${POS.ava.x + R.ava + 4} ${POS.ava.y} L ${POS.bottle.x - R.hub - 4} ${POS.bottle.y}`;
 const ownerLeg = `M ${POS.owner.x + 30} ${POS.owner.y} L ${POS.ava.x - R.ava - 4} ${POS.ava.y}`;
 
-function routePath(to: ProviderId, reverse: boolean): string {
-  const t = POS[to];
+function routePath(to: ProviderId, reverse: boolean, solo = false): string {
+  const t = posOf(to, solo);
   const a = POS.ava.x + R.ava + 2;
   const x1 = t.x - R.provider - 2;
   const x0 = POS.bottle.x + R.hub + 4;
@@ -74,7 +77,8 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
 
   const target = pulse && isProvider(pulse.to) ? pulse.to : pulse && isProvider(pulse.from) ? pulse.from : null;
   const reverse = pulse?.kind === "cancelled" || pulse?.kind === "failed";
-  const path = target ? routePath(target, reverse) : null;
+  const solo = !!only;
+  const path = target ? routePath(target, reverse, solo) : null;
   const providers = only ? [only] : PROVIDERS;
 
   useEffect(() => {
@@ -96,7 +100,7 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
   const budget = state?.budget;
   const ownerCkb = state?.owner.onchainCkb;
   const kindClass = pulse ? `k-${pulse.kind}` : "";
-  const label = (id: string) => nodes.get(id)?.name ?? id;
+  const label = (id: string) => nodes.get(id)?.name ?? agentName(id);
   const online = (id: string) => nodes.get(id)?.online;
   const inbound = (id: string) => {
     const n = nodes.get(id);
@@ -116,7 +120,7 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
   return (
     <svg
       className={`switchboard ${compact ? "is-compact" : ""} ${kindClass}`}
-      viewBox={showOwner ? `0 0 ${W} ${H}` : `${POS.ava.x - 60} 0 ${W - POS.ava.x + 60} ${H}`}
+      viewBox={solo ? `${POS.ava.x - 96} 120 ${SOLO.x + 96 - (POS.ava.x - 96)} 170` : showOwner ? `0 0 ${W} ${H}` : `${POS.ava.x - 60} 0 ${W - POS.ava.x + 60} ${H}`}
       role="img"
       aria-label={
         title ??
@@ -140,7 +144,7 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
         </pattern>
       </defs>
 
-      {!compact && <rect x="0" y="0" width={W} height={H} fill={`url(#grid-${uid})`} />}
+      {!compact && <rect x="-100" y="0" width={W + 200} height={H} fill={`url(#grid-${uid})`} />}
 
       {/* owner → Ava: the owner's wallet funds the budget channel on chain; revoke returns the rest */}
       {showOwner && (
@@ -167,7 +171,7 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
       {/* bottle ↔ providers */}
       {providers.map((p) => (
         <g key={p} className={`leg ${target === p ? "is-active" : ""}`}>
-          <path d={providerLeg(p)} className="leg-line" stroke={`url(#beam-${uid})`} />
+          <path d={providerLeg(p, solo)} className="leg-line" stroke={`url(#beam-${uid})`} />
         </g>
       ))}
 
@@ -223,7 +227,7 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
       </g>
 
       {providers.map((p) => {
-        const pos = POS[p];
+        const pos = posOf(p, solo);
         const inb = inbound(p);
         const isTarget = target === p;
         return (
@@ -252,8 +256,8 @@ export function Switchboard({ state, pulse, loop = false, compact = false, title
           {reduced ? (
             <circle
               r="6"
-              cx={reverse ? POS.ava.x + R.ava + 2 : POS[target!].x - R.provider - 2}
-              cy={reverse ? POS.ava.y : POS[target!].y}
+              cx={reverse ? POS.ava.x + R.ava + 2 : posOf(target!, solo).x - R.provider - 2}
+              cy={reverse ? POS.ava.y : posOf(target!, solo).y}
               fill="#fff"
               className="pulse-dot"
             />
